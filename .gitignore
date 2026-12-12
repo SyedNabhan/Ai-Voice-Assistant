@@ -6,6 +6,7 @@ __pycache__/
 .DS_Store
 # Private conversation history and legacy logs must never be published.
 data/history.md
+data/*.log
 Brain/DataBase/
 Brain/HistoryChat.txt
 Body/SpeechRecognition.txt
