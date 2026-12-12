@@ -4,7 +4,9 @@ import os
 import re
 import json
 import subprocess
+import tempfile
 import threading
+import wave
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -61,6 +63,9 @@ class Assistant:
     def __init__(self, memory_path: Path | None = None):
         self.memory = Memory(memory_path or ROOT / "data" / "history.md")
         self.stop_event = threading.Event()
+        self._speech_lock = threading.Lock()
+        self._piper_voice = None
+        self._vosk_model = None
         self.voice = os.getenv("KIRA_VOICE", "")
 
     def respond(self, text: str) -> str:
@@ -102,13 +107,14 @@ class Assistant:
         return answer
 
     def _ollama(self, query: str) -> str:
-        model = os.getenv("KIRA_OLLAMA_MODEL", "")
+        model = os.getenv("KIRA_OLLAMA_MODEL", "qwen3:4b-instruct").strip()
         if not model:
             return "I can handle basic commands offline. For open-ended local AI chat, install Ollama, download a model, and set KIRA_OLLAMA_MODEL in .env."
         try:
             payload = {
-                "model": model, "stream": False,
-                "messages": [{"role":"system", "content":"You are KIRA, a helpful concise desktop voice assistant. Use the conversation memory only as context; never claim it trained you."},
+                "model": model, "stream": False, "think": False,
+                "options": {"temperature": 0.65, "num_ctx": 8192, "num_predict": 512},
+                "messages": [{"role":"system", "content":"You are KIRA, a capable, warm, practical desktop assistant. Answer the user's actual question directly and completely. Do not respond with a list of capabilities unless asked what you can do. If asked to perform a task, perform it or explain the specific limitation. Use local conversation history as context; never claim it trained you. Keep spoken answers concise but useful."},
                              {"role":"user", "content":"Relevant local history:\n" + self.memory.context() + "\n\nCurrent message: " + query}]
             }
             request = Request(
@@ -127,17 +133,21 @@ class Assistant:
         model_dir = os.getenv("KIRA_VOSK_MODEL", "")
         if not model_dir:
             raise RuntimeError("Set KIRA_VOSK_MODEL to a downloaded Vosk model folder in .env. See README.")
+        model_path = Path(model_dir)
+        if not model_path.is_absolute():
+            model_path = ROOT / model_path
         try:
             import json
             import sounddevice as sd
             from vosk import KaldiRecognizer, Model
         except ImportError as exc:
             raise RuntimeError("Voice input requires the optional voice dependencies. Install requirements-voice.txt.") from exc
-        try:
-            model = Model(model_dir)
-        except Exception as exc:
-            raise RuntimeError(f"Couldn't load the Vosk model at '{model_dir}': {exc}") from exc
-        rec = KaldiRecognizer(model, 16000)
+        if self._vosk_model is None:
+            try:
+                self._vosk_model = Model(str(model_path))
+            except Exception as exc:
+                raise RuntimeError(f"Couldn't load the Vosk model at '{model_path}': {exc}") from exc
+        rec = KaldiRecognizer(self._vosk_model, 16000)
         pieces = []
         def callback(indata, frames, timing, status):
             if self.stop_event.is_set(): raise sd.CallbackStop
@@ -156,7 +166,14 @@ class Assistant:
             self.stop_event.clear()
 
     def speak(self, text: str) -> None:
-        """Use pyttsx3 when installed, otherwise Windows' built-in SAPI voice."""
+        """Prefer Piper's natural offline voice; use platform speech only as fallback."""
+        piper_model = os.getenv("KIRA_PIPER_MODEL", "").strip()
+        if piper_model:
+            model_path = Path(piper_model)
+            if not model_path.is_absolute():
+                model_path = ROOT / model_path
+            self._speak_with_piper(text, model_path)
+            return
         try:
             import pyttsx3
         except ImportError:
@@ -172,6 +189,29 @@ class Assistant:
             engine.runAndWait()
         except Exception as exc:
             raise RuntimeError(f"Speech output failed: {exc}") from exc
+
+    def _speak_with_piper(self, text: str, model_path: Path) -> None:
+        try:
+            import winsound
+            from piper_tts import PiperVoice
+        except ImportError as exc:
+            raise RuntimeError("Piper speech needs piper-tts. Install requirements-voice.txt.") from exc
+        if not model_path.is_file():
+            raise RuntimeError(f"Piper voice model not found: {model_path}")
+        with self._speech_lock:
+            try:
+                if self._piper_voice is None:
+                    self._piper_voice = PiperVoice.load(str(model_path))
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_file:
+                    wav_path = Path(temp_file.name)
+                try:
+                    with wave.open(str(wav_path), "wb") as wav_file:
+                        self._piper_voice.synthesize_wav(text, wav_file)
+                    winsound.PlaySound(str(wav_path), winsound.SND_FILENAME)
+                finally:
+                    wav_path.unlink(missing_ok=True)
+            except Exception as exc:
+                raise RuntimeError(f"Piper speech output failed: {exc}") from exc
 
     @staticmethod
     def _speak_with_windows_sapi(text: str) -> None:
@@ -191,4 +231,5 @@ class Assistant:
         if result.returncode:
             detail = result.stderr.strip() or "Windows speech synthesis returned an error."
             raise RuntimeError(detail)
+
 
