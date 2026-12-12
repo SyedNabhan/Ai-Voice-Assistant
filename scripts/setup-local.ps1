@@ -9,11 +9,21 @@ $LlmDir = Join-Path $Models 'llm'
 $RuntimeDir = Join-Path $Models 'llama.cpp'
 $WhisperDir = Join-Path $Models 'whisper-small.en'
 $KokoroDir = Join-Path $Models 'kokoro'
+$WakeDir = Join-Path $Models 'vosk-model-small-en-us-0.15'
 New-Item -ItemType Directory -Force -Path $LlmDir, $RuntimeDir, $WhisperDir, $KokoroDir | Out-Null
 
 Write-Host 'Installing KIRA offline speech packages...'
 & $Python -m pip install -r requirements-voice.txt
 if ($LASTEXITCODE -ne 0) { throw 'Could not install voice dependencies.' }
+
+if (-not (Test-Path -LiteralPath (Join-Path $WakeDir 'am\final.mdl'))) {
+    $WakeZip = Join-Path $Models 'vosk-model-small-en-us-0.15.zip'
+    Write-Host 'Downloading the small local Kira wake-word model...'
+    & curl.exe -L --fail --retry 3 -o $WakeZip 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the local wake-word model.' }
+    Expand-Archive -LiteralPath $WakeZip -DestinationPath $Models -Force
+    Remove-Item -LiteralPath $WakeZip -Force
+}
 
 $RuntimeExe = Join-Path $RuntimeDir 'llama-server.exe'
 if (-not (Test-Path -LiteralPath $RuntimeExe)) {
@@ -66,6 +76,14 @@ $Settings = [ordered]@{
     KIRA_TTS_VOICE = 'af_sarah'
     KIRA_TTS_SPEED = '1.0'
     KIRA_PIPER_MODEL = '.models/piper/en_US-lessac-medium.onnx'
+    KIRA_WAKE_WORD = '1'
+    KIRA_WAKE_MODEL = '.models/vosk-model-small-en-us-0.15'
+    KIRA_VAD_THRESHOLD = '280'
+    KIRA_SILENCE_MS = '650'
+    KIRA_MAX_UTTERANCE_SECONDS = '18'
+    KIRA_WAKE_ARM_SECONDS = '8'
+    KIRA_WARM_MODELS = '1'
+    KIRA_MAX_RESPONSE_TOKENS = '192'
 }
 $EnvFile = Join-Path $ProjectRoot '.env'
 $Lines = @()
@@ -79,5 +97,4 @@ foreach ($Key in $Settings.Keys) {
     if (-not $Found) { $Lines += "$Key=$Value" }
 }
 Set-Content -LiteralPath $EnvFile -Value $Lines -Encoding utf8
-Write-Host 'KIRA local AI, speech recognition, and Kokoro voice are ready. No API keys or Ollama needed.'
-
+Write-Host 'KIRA local AI, wake-word listening, speech recognition, and Kokoro voice are ready. No API keys or Ollama needed.'
