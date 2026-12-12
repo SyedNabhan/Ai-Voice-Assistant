@@ -25,10 +25,12 @@ class KiraApp:
         self.ai = Assistant()
         self.events: queue.Queue[tuple[str, str]] = queue.Queue()
         self.wake_enabled = False
+        self._stream_open = False
+        self._poll_after = None
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self._style()
         self._layout()
-        self.root.after(100, self._poll)
+        self._poll_after = self.root.after(100, self._poll)
         if warm_models:
             threading.Thread(target=self._warm_models, daemon=True).start()
         if start_wake_word:
@@ -107,11 +109,13 @@ class KiraApp:
 
     def _respond(self, text: str):
         try:
-            answer = self.ai.respond(text)
+            answer = self.ai.respond(
+                text, on_token=lambda token: self.events.put(("answer_token", token)),
+            )
         except Exception as exc:
             self.events.put(("error", f"I couldn't complete that request: {exc}"))
             return
-        self.events.put(("answer", answer))
+        self.events.put(("answer_done", answer))
         try:
             self.ai.speak(answer)
         except Exception as exc:
@@ -145,7 +149,26 @@ class KiraApp:
                     self._line("KIRA", message)
                     self.status.set('WAKE WORD ACTIVE · SAY “KIRA”' if self.wake_enabled else "LOCAL SYSTEM READY")
                 elif kind == "voice_command":
-                    self.send_text(message)
+                    self.input.delete(0, "end")
+                    self.input.insert(0, message)
+                    self.status.set("VOICE PROMPT READY · SENDING…")
+                    self.root.after(350, self.send)
+                elif kind == "voice_heard":
+                    self.input.delete(0, "end")
+                    self.input.insert(0, message)
+                    self.status.set("HEARD · WAITING FOR SPEECH TO END")
+                elif kind == "answer_token":
+                    self._append_stream_token(message)
+                elif kind == "answer_done":
+                    if not self._stream_open:
+                        self._line("KIRA", message)
+                    else:
+                        self.chat.configure(state="normal")
+                        self.chat.insert("end", "\n\n")
+                        self.chat.configure(state="disabled")
+                        self.chat.see("end")
+                        self._stream_open = False
+                    self.status.set('WAKE WORD ACTIVE · SAY “KIRA”' if self.wake_enabled else "LOCAL SYSTEM READY")
                 elif kind == "wake_error":
                     self.wake_enabled = False
                     self.wake_button.configure(text="ENABLE WAKE WORD")
@@ -169,7 +192,16 @@ class KiraApp:
                     self.status.set("LOCAL SYSTEM READY")
         except queue.Empty:
             pass
-        self.root.after(100, self._poll)
+        self._poll_after = self.root.after(100, self._poll)
+
+    def _append_stream_token(self, token: str):
+        self.chat.configure(state="normal")
+        if not self._stream_open:
+            self.chat.insert("end", "KIRA\n", "kira")
+            self._stream_open = True
+        self.chat.insert("end", token, "body")
+        self.chat.configure(state="disabled")
+        self.chat.see("end")
 
     def clear_memory(self):
         if messagebox.askyesno("Clear memory", "Delete KIRA's local conversation history?"):
@@ -180,6 +212,11 @@ class KiraApp:
         self.root.mainloop()
 
     def close(self):
+        if self._poll_after is not None:
+            try:
+                self.root.after_cancel(self._poll_after)
+            except tk.TclError:
+                pass
         self.ai.close()
         self.root.destroy()
 
