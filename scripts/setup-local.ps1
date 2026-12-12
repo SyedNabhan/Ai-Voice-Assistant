@@ -35,11 +35,16 @@ if (-not (Test-Path -LiteralPath $RuntimeExe)) {
 }
 if (-not (Test-Path -LiteralPath $RuntimeExe)) { throw 'The llama.cpp archive did not contain llama-server.exe.' }
 
-$LlmPath = Join-Path $LlmDir 'Qwen3.5-9B-Q4_K_M.gguf'
-if (-not (Test-Path -LiteralPath $LlmPath) -or (Get-Item -LiteralPath $LlmPath).Length -lt 5000000000) {
-    Write-Host 'Downloading Qwen3.5 9B, 4-bit quantized (about 5.7 GB)...'
-    & curl.exe -L --fail --retry 5 --continue-at - -o $LlmPath 'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf?download=true'
+$LlmPath = Join-Path $LlmDir 'Qwen3.5-4B-Q4_K_M.gguf'
+if (-not (Test-Path -LiteralPath $LlmPath) -or (Get-Item -LiteralPath $LlmPath).Length -lt 2500000000) {
+    Write-Host 'Downloading Qwen3.5 4B, 4-bit quantized (about 2.8 GB)...'
+    & curl.exe -L --fail --retry 5 --continue-at - -o $LlmPath 'https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf'
     if ($LASTEXITCODE -ne 0) { throw 'Could not download the Qwen model.' }
+}
+$LegacyLlmPath = Join-Path $LlmDir 'Qwen3.5-9B-Q4_K_M.gguf'
+if (Test-Path -LiteralPath $LegacyLlmPath) {
+    Remove-Item -LiteralPath $LegacyLlmPath -Force
+    Write-Host 'Removed the old 9B model to reclaim disk space.'
 }
 
 $WhisperModel = Join-Path $WhisperDir 'model.bin'
@@ -65,25 +70,25 @@ if (-not (Test-Path -LiteralPath '.models\piper\en_US-lessac-medium.onnx')) {
 }
 
 $Settings = [ordered]@{
-    KIRA_LLM_MODEL_PATH = '.models/llm/Qwen3.5-9B-Q4_K_M.gguf'
+    KIRA_LLM_MODEL_PATH = '.models/llm/Qwen3.5-4B-Q4_K_M.gguf'
     KIRA_LLAMA_SERVER = '.models/llama.cpp/llama-server.exe'
     KIRA_GPU_LAYERS = '99'
-    KIRA_CONTEXT_TOKENS = '4096'
+    KIRA_CONTEXT_TOKENS = '16384'
     KIRA_LLM_HOST = 'http://127.0.0.1:11435'
     KIRA_WHISPER_MODEL = '.models/whisper-small.en'
     KIRA_KOKORO_MODEL = '.models/kokoro/kokoro-v1.0.onnx'
     KIRA_KOKORO_VOICES = '.models/kokoro/voices-v1.0.bin'
     KIRA_TTS_VOICE = 'af_sarah'
-    KIRA_TTS_SPEED = '1.0'
+    KIRA_TTS_SPEED = '1.05'
     KIRA_PIPER_MODEL = '.models/piper/en_US-lessac-medium.onnx'
     KIRA_WAKE_WORD = '1'
     KIRA_WAKE_MODEL = '.models/vosk-model-small-en-us-0.15'
-    KIRA_VAD_THRESHOLD = '280'
+    KIRA_VAD_THRESHOLD = '120'
     KIRA_SILENCE_MS = '650'
     KIRA_MAX_UTTERANCE_SECONDS = '18'
     KIRA_WAKE_ARM_SECONDS = '8'
     KIRA_WARM_MODELS = '1'
-    KIRA_MAX_RESPONSE_TOKENS = '192'
+    KIRA_MAX_RESPONSE_TOKENS = '128'
 }
 $EnvFile = Join-Path $ProjectRoot '.env'
 $Lines = @()
