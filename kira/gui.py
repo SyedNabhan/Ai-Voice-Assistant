@@ -87,7 +87,7 @@ class KiraApp:
             self.ai.memory.clear(); self._line("KIRA","Local conversation memory cleared.")
     def run(self):self.root.mainloop()
     def close(self):
-        self.ai.stop_event.set()
+        self.ai.close()
         self.root.destroy()
 
 if __name__=="__main__":KiraApp(tk.Tk()).run()
