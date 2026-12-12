@@ -27,6 +27,7 @@ class KiraApp:
         self.wake_enabled = False
         self._stream_open = False
         self._poll_after = None
+        self._next_source = "typed"
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self._style()
         self._layout()
@@ -96,21 +97,23 @@ class KiraApp:
         self.chat.see("end")
 
     def send(self):
-        self.send_text(self.input.get())
+        source = self._next_source
+        self._next_source = "typed"
+        self.send_text(self.input.get(), source=source)
 
-    def send_text(self, text: str):
+    def send_text(self, text: str, *, source: str = "typed"):
         text = text.strip()
         if not text:
             return
         self.input.delete(0, "end")
         self._line("YOU", text)
         self.status.set("THINKING…")
-        threading.Thread(target=self._respond, args=(text,), daemon=True).start()
+        threading.Thread(target=self._respond, args=(text, source), daemon=True).start()
 
-    def _respond(self, text: str):
+    def _respond(self, text: str, source: str = "typed"):
         try:
             answer = self.ai.respond(
-                text, on_token=lambda token: self.events.put(("answer_token", token)),
+                text, on_token=lambda token: self.events.put(("answer_token", token)), source=source,
             )
         except Exception as exc:
             self.events.put(("error", f"I couldn't complete that request: {exc}"))
@@ -135,7 +138,8 @@ class KiraApp:
 
     def _warm_models(self):
         try:
-            self.ai.llm.start()
+            if self.ai.llm_provider == "local":
+                self.ai.llm.start()
             self.ai.preload_whisper()
             self.events.put(("warm_ready", ""))
         except Exception as exc:
@@ -151,6 +155,7 @@ class KiraApp:
                 elif kind == "voice_command":
                     self.input.delete(0, "end")
                     self.input.insert(0, message)
+                    self._next_source = "voice"
                     self.status.set("VOICE PROMPT READY · SENDING…")
                     self.root.after(350, self.send)
                 elif kind == "voice_heard":
