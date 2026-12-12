@@ -44,7 +44,7 @@ class KiraGuiIntegrationTests(unittest.TestCase):
         self.root.deiconify()
         self.root.update()
         self.assertTrue(self.app.input.winfo_viewable())
-        self.assertTrue(self.app.listen_button.winfo_viewable())
+        self.assertTrue(self.app.wake_button.winfo_viewable())
         self.assertTrue(self.app.history_button.winfo_viewable())
         footer = self.app.history_button.master
         self.assertLessEqual(footer.winfo_y() + footer.winfo_height(), self.root.winfo_height())
@@ -61,13 +61,16 @@ class KiraGuiIntegrationTests(unittest.TestCase):
         self.assertTrue(self.wait_for(lambda: "SPEECH OUTPUT UNAVAILABLE" in self.app.status.get()))
         self.assertIn("local AI", self.app.chat.get("1.0", "end"))
 
-    def test_microphone_configuration_problem_is_shown_and_button_resets(self):
-        with patch.dict(os.environ, {"KIRA_WHISPER_MODEL": ""}), patch("kira.gui.messagebox.showinfo") as showinfo:
-            self.app.toggle_voice()
-            self.assertTrue(self.wait_for(lambda: showinfo.called))
-        self.assertIn("KIRA_WHISPER_MODEL", showinfo.call_args.args[1])
-        self.assertFalse(self.app.listening)
-        self.assertEqual(self.app.listen_button.cget("text"), "🎙 LISTEN")
+    def test_wake_word_toggle_starts_and_stops_listener(self):
+        with patch.object(self.app.ai, "start_wake_listener") as start, patch.object(self.app.ai, "stop_wake_listener") as stop:
+            self.app.toggle_wake_word()
+            self.assertTrue(self.app.wake_enabled)
+            self.assertEqual(self.app.wake_button.cget("text"), "DISABLE WAKE WORD")
+            start.assert_called_once()
+            self.app.toggle_wake_word()
+            self.assertFalse(self.app.wake_enabled)
+            self.assertEqual(self.app.wake_button.cget("text"), "ENABLE WAKE WORD")
+            stop.assert_called_once()
 
     def test_clear_memory_button_handler_clears_local_history(self):
         self.app.ai.memory.add("You", "remove this fact")
@@ -79,4 +82,3 @@ class KiraGuiIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
