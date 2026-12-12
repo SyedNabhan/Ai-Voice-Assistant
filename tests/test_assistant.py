@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import sys
 import subprocess
@@ -99,9 +98,9 @@ class AssistantCommandTests(unittest.TestCase):
         self.assertIn("can open YouTube", self.ai.respond("open a random program"))
         open_browser.assert_not_called()
 
-    def test_no_ollama_model_has_helpful_offline_response(self):
-        with patch.dict(os.environ, {"KIRA_OLLAMA_MODEL": ""}):
-            self.assertIn("install Ollama", self.ai.respond("tell me a joke"))
+    def test_missing_local_llm_gives_setup_instructions(self):
+        self.ai.llm.chat = Mock(side_effect=RuntimeError("Qwen model missing; run setup-local.ps1"))
+        self.assertIn("run setup-local.ps1", self.ai.respond("tell me a joke"))
 
     def test_clear_memory_deletes_old_context(self):
         self.ai.memory.add("You", "private remembered phrase")
@@ -109,69 +108,51 @@ class AssistantCommandTests(unittest.TestCase):
         self.assertEqual(self.ai.respond("clear memory"), "Local conversation memory cleared.")
         self.assertNotIn("private remembered phrase", self.ai.memory.context())
 
-    @patch("kira.assistant.urlopen")
-    def test_ollama_success_receives_recent_context(self, open_url):
+    def test_local_model_success_receives_recent_context(self):
         self.ai.memory.add("You", "remember my favorite color is blue")
-        response = Mock()
-        response.read.return_value = json.dumps({"message": {"content": "Your favorite color is blue."}}).encode()
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=False)
-        open_url.return_value = response
-        with patch.dict(os.environ, {"KIRA_OLLAMA_MODEL": "qwen2.5:3b", "OLLAMA_HOST": "http://localhost:11434"}):
-            answer = self.ai.respond("What is my favorite color?")
+        self.ai.llm.chat = Mock(return_value="Your favorite color is blue.")
+        answer = self.ai.respond("What is my favorite color?")
         self.assertEqual(answer, "Your favorite color is blue.")
-        req = open_url.call_args.args[0]
-        self.assertIn("favorite color is blue", json.loads(req.data)["messages"][1]["content"])
-        self.assertEqual(req.full_url, "http://localhost:11434/api/chat")
+        messages = self.ai.llm.chat.call_args.args[0]
+        self.assertIn("favorite color is blue", messages[1]["content"])
 
-    @patch("kira.assistant.urlopen", side_effect=OSError("connection refused"))
-    def test_ollama_unavailable_is_graceful(self, _open_url):
-        with patch.dict(os.environ, {"KIRA_OLLAMA_MODEL": "qwen2.5:3b"}):
-            self.assertIn("couldn't reach", self.ai.respond("hello").lower())
+    def test_local_model_unavailable_is_graceful(self):
+        self.ai.llm.chat = Mock(side_effect=RuntimeError("server not ready"))
+        self.assertIn("couldn't run KIRA's local Qwen", self.ai.respond("hello"))
 
     def test_voice_without_model_gives_setup_instructions(self):
-        with patch.dict(os.environ, {"KIRA_VOSK_MODEL": ""}):
-            with self.assertRaisesRegex(RuntimeError, "KIRA_VOSK_MODEL"):
+        with patch.dict(os.environ, {"KIRA_WHISPER_MODEL": ""}):
+            with self.assertRaisesRegex(RuntimeError, "KIRA_WHISPER_MODEL"):
                 self.ai.listen_once()
 
     def test_voice_missing_packages_gives_install_instructions(self):
-        with patch.dict(os.environ, {"KIRA_VOSK_MODEL": "unused"}), patch.dict(sys.modules, {"sounddevice": None}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"KIRA_WHISPER_MODEL": directory}), patch.dict(sys.modules, {"faster_whisper": None}):
             with self.assertRaisesRegex(RuntimeError, "requirements-voice.txt"):
-                self.ai.listen_once()
+                self.ai._listen_whisper(Path(directory))
 
     def test_voice_invalid_model_path_is_explained(self):
-        fake_vosk = types.ModuleType("vosk")
-        fake_vosk.Model = Mock(side_effect=OSError("model files not found"))
-        fake_vosk.KaldiRecognizer = Mock()
-        fake_sound = types.ModuleType("sounddevice")
-        with patch.dict(sys.modules, {"sounddevice": fake_sound, "vosk": fake_vosk}), patch.dict(os.environ, {"KIRA_VOSK_MODEL": "missing-model"}):
-            with self.assertRaisesRegex(RuntimeError, "Couldn't load the Vosk model"):
+        with patch.dict(os.environ, {"KIRA_WHISPER_MODEL": "missing-model"}):
+            with self.assertRaisesRegex(RuntimeError, "Whisper model not found"):
                 self.ai.listen_once()
 
     def test_microphone_device_failure_is_explained_and_stop_state_resets(self):
         class FakeModel:
             def __init__(self, path): pass
-        class FakeRecognizer:
-            def __init__(self, model, rate): pass
         class BrokenSoundDevice(types.ModuleType):
             CallbackStop = type("CallbackStop", (Exception,), {})
             def RawInputStream(self, **kwargs): raise OSError("no input device")
-        fake_vosk = types.ModuleType("vosk")
-        fake_vosk.Model = FakeModel
-        fake_vosk.KaldiRecognizer = FakeRecognizer
-        with patch.dict(sys.modules, {"sounddevice": BrokenSoundDevice("sounddevice"), "vosk": fake_vosk}), patch.dict(os.environ, {"KIRA_VOSK_MODEL": "model-folder"}):
-            with self.assertRaisesRegex(RuntimeError, "Microphone listening failed"):
+        fake_whisper = types.ModuleType("faster_whisper")
+        fake_whisper.WhisperModel = Mock(return_value=Mock())
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"sounddevice": BrokenSoundDevice("sounddevice"), "faster_whisper": fake_whisper}), patch.dict(os.environ, {"KIRA_WHISPER_MODEL": directory}):
+            with self.assertRaisesRegex(RuntimeError, "Whisper microphone recognition failed"):
                 self.ai.listen_once()
         self.assertFalse(self.ai.stop_event.is_set())
 
     def test_offline_listener_joins_recognized_and_final_text(self):
-        class FakeRecognizer:
-            def __init__(self, model, rate): pass
-            def AcceptWaveform(self, audio): return True
-            def Result(self): return json.dumps({"text": "hello kira"})
-            def FinalResult(self): return json.dumps({"text": "how are you"})
         class FakeModel:
-            def __init__(self, path): pass
+            def __init__(self, *args, **kwargs): pass
+            def transcribe(self, *args, **kwargs):
+                return iter([types.SimpleNamespace(text="hello KIRA")]), types.SimpleNamespace(language="en")
         class FakeStream:
             def __init__(self, event, **kwargs): self.callback = kwargs["callback"]; self.event = event
             def __enter__(self):
@@ -183,18 +164,17 @@ class AssistantCommandTests(unittest.TestCase):
             def __init__(self, name, event): super().__init__(name); self.event = event
             CallbackStop = type("CallbackStop", (Exception,), {})
             def RawInputStream(self, **kwargs): return FakeStream(self.event, **kwargs)
-        fake_vosk = types.ModuleType("vosk")
-        fake_vosk.KaldiRecognizer = FakeRecognizer
-        fake_vosk.Model = FakeModel
-        with patch.dict(sys.modules, {"sounddevice": FakeSoundDevice("sounddevice", self.ai.stop_event), "vosk": fake_vosk}), patch.dict(os.environ, {"KIRA_VOSK_MODEL": "model-folder"}):
-            self.assertEqual(self.ai.listen_once(), "hello kira how are you")
+        fake_whisper = types.ModuleType("faster_whisper")
+        fake_whisper.WhisperModel = FakeModel
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"sounddevice": FakeSoundDevice("sounddevice", self.ai.stop_event), "faster_whisper": fake_whisper}), patch.dict(os.environ, {"KIRA_WHISPER_MODEL": directory}):
+            self.assertEqual(self.ai.listen_once(), "hello KIRA")
 
     def test_speech_output_calls_local_engine_and_selected_voice(self):
         engine = Mock()
         engine.getProperty.return_value = [types.SimpleNamespace(id="voice-id", name="Friendly Voice")]
         fake = types.ModuleType("pyttsx3")
         fake.init = Mock(return_value=engine)
-        with patch.dict(sys.modules, {"pyttsx3": fake}), patch.dict(os.environ, {"KIRA_VOICE": "Friendly", "KIRA_PIPER_MODEL": ""}):
+        with patch.dict(sys.modules, {"pyttsx3": fake}), patch.dict(os.environ, {"KIRA_VOICE": "Friendly", "KIRA_PIPER_MODEL": "", "KIRA_KOKORO_MODEL": "", "KIRA_KOKORO_VOICES": ""}):
             self.ai.voice = "Friendly"
             self.ai.speak("Hello there")
         engine.setProperty.assert_called_once_with("voice", "voice-id")
@@ -204,7 +184,7 @@ class AssistantCommandTests(unittest.TestCase):
     def test_speech_engine_failure_is_visible_to_caller(self):
         fake = types.ModuleType("pyttsx3")
         fake.init = Mock(side_effect=RuntimeError("audio device unavailable"))
-        with patch.dict(sys.modules, {"pyttsx3": fake}), patch.dict(os.environ, {"KIRA_PIPER_MODEL": ""}):
+        with patch.dict(sys.modules, {"pyttsx3": fake}), patch.dict(os.environ, {"KIRA_PIPER_MODEL": "", "KIRA_KOKORO_MODEL": "", "KIRA_KOKORO_VOICES": ""}):
             with self.assertRaisesRegex(RuntimeError, "Speech output failed"):
                 self.ai.speak("Hello")
 
@@ -224,10 +204,40 @@ class AssistantCommandTests(unittest.TestCase):
             fake_sound = types.ModuleType("winsound")
             fake_sound.SND_FILENAME = 0
             fake_sound.PlaySound = Mock()
-            with patch.dict(sys.modules, {"piper_tts": fake_piper, "winsound": fake_sound}), patch.dict(os.environ, {"KIRA_PIPER_MODEL": str(model_path)}):
+            with patch.dict(sys.modules, {"piper_tts": fake_piper, "winsound": fake_sound}), patch.dict(os.environ, {"KIRA_PIPER_MODEL": str(model_path), "KIRA_KOKORO_MODEL": "", "KIRA_KOKORO_VOICES": ""}):
                 self.ai.speak("Speak this response")
             voice.synthesize_wav.assert_called_once()
             fake_sound.PlaySound.assert_called_once()
+
+    def test_kokoro_voice_is_preferred_and_played_from_temporary_wav(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model_path = Path(directory) / "kokoro.onnx"
+            voices_path = Path(directory) / "voices.bin"
+            model_path.write_bytes(b"model")
+            voices_path.write_bytes(b"voices")
+            voice = Mock()
+            voice.create.return_value = ([0.0, 0.1, -0.1], 24000)
+            fake_kokoro = types.ModuleType("kokoro_onnx")
+            fake_kokoro.Kokoro = Mock(return_value=voice)
+            fake_soundfile = types.ModuleType("soundfile")
+            fake_soundfile.write = Mock()
+            fake_winsound = types.ModuleType("winsound")
+            fake_winsound.SND_FILENAME = 0
+            fake_winsound.PlaySound = Mock()
+            with patch.dict(sys.modules, {
+                "kokoro_onnx": fake_kokoro, "soundfile": fake_soundfile,
+                "winsound": fake_winsound,
+            }), patch.dict(os.environ, {
+                "KIRA_KOKORO_MODEL": str(model_path),
+                "KIRA_KOKORO_VOICES": str(voices_path),
+                "KIRA_TTS_VOICE": "af_sarah",
+            }):
+                self.ai.speak("A natural spoken reply")
+            fake_kokoro.Kokoro.assert_called_once_with(str(model_path), str(voices_path))
+            voice.create.assert_called_once()
+            self.assertEqual(voice.create.call_args.kwargs["voice"], "af_sarah")
+            fake_soundfile.write.assert_called_once()
+            fake_winsound.PlaySound.assert_called_once()
 
     @patch("kira.assistant.subprocess.run")
     def test_windows_builtin_speech_fallback(self, run):
