@@ -28,7 +28,7 @@ class KiraApp:
         ttk.Label(header,textvariable=self.status,style="Muted.TLabel").pack(side="right",pady=(11,0))
         self.chat=tk.Text(self.root,bg=PANEL,fg=TEXT,insertbackground=CYAN,relief="flat",wrap="word",font=("Segoe UI",12),padx=22,pady=20,spacing1=7,spacing3=10,height=12)
         self.chat.pack(fill="both",expand=True,padx=24,pady=(0,14)); self.chat.tag_configure("user",foreground=CYAN,font=("Segoe UI Semibold",11)); self.chat.tag_configure("kira",foreground="#a5c9e8",font=("Segoe UI Semibold",11)); self.chat.tag_configure("body",foreground=TEXT)
-        self._line("KIRA", "Online. Type a message or configure offline voice input in the README.")
+        self._line("KIRA", "Online and ready. Type a message, or press LISTEN and speak.")
         row=ttk.Frame(self.root,padding=(24,0,24,10)); row.pack(fill="x")
         self.input=tk.Entry(row,bg="#102337",fg=TEXT,insertbackground=CYAN,relief="flat",font=("Segoe UI",12)); self.input.pack(side="left",fill="x",expand=True,ipady=13,padx=(0,10)); self.input.bind("<Return>",lambda e:self.send())
         ttk.Button(row,text="SEND",style="Accent.TButton",command=self.send).pack(side="left",padx=4)
@@ -91,3 +91,4 @@ class KiraApp:
         self.root.destroy()
 
 if __name__=="__main__":KiraApp(tk.Tk()).run()
+
