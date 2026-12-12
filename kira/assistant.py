@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import re
-import json
 import subprocess
 import tempfile
 import threading
@@ -11,7 +10,7 @@ import webbrowser
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
-from urllib.request import Request, urlopen
+from kira.llm import LocalLLM
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -65,7 +64,9 @@ class Assistant:
         self.stop_event = threading.Event()
         self._speech_lock = threading.Lock()
         self._piper_voice = None
-        self._vosk_model = None
+        self._kokoro_voice = None
+        self._whisper_model = None
+        self.llm = LocalLLM()
         self.voice = os.getenv("KIRA_VOICE", "")
 
     def respond(self, text: str) -> str:
@@ -78,7 +79,7 @@ class Assistant:
             self.memory.clear()
             return "Local conversation memory cleared."
         if normalized in {"help", "what can you do"}:
-            answer = "I can tell the time, search the web, open websites, remember this conversation locally, and chat with an optional local Ollama model."
+            answer = "I can chat with my local AI, listen and speak offline, tell the time, search the web, open common sites, and remember recent conversations on this computer."
         elif normalized in {"time", "what time is it", "whats the time", "what is the time", "tell me the time", "current time"}:
             answer = "The time is " + datetime.now().astimezone().strftime("%I:%M %p")
         elif (search_match := re.match(r"^(?:search(?:\s+for)?|look\s+up|google)(?:\s+(.*))?$", query, re.IGNORECASE)):
@@ -101,72 +102,109 @@ class Assistant:
             else:
                 answer = "I can open YouTube, Google, GitHub, or Wikipedia by name."
         else:
-            answer = self._ollama(query)
+            answer = self._local_chat(query)
         self.memory.add("You", query)
         self.memory.add("KIRA", answer)
         return answer
 
-    def _ollama(self, query: str) -> str:
-        model = os.getenv("KIRA_OLLAMA_MODEL", "qwen3:4b-instruct").strip()
-        if not model:
-            return "I can handle basic commands offline. For open-ended local AI chat, install Ollama, download a model, and set KIRA_OLLAMA_MODEL in .env."
+    def _local_chat(self, query: str) -> str:
         try:
-            payload = {
-                "model": model, "stream": False, "think": False,
-                "options": {"temperature": 0.65, "num_ctx": 8192, "num_predict": 512},
-                "messages": [{"role":"system", "content":"You are KIRA, a capable, warm, practical desktop assistant. Answer the user's actual question directly and completely. Do not respond with a list of capabilities unless asked what you can do. If asked to perform a task, perform it or explain the specific limitation. Use local conversation history as context; never claim it trained you. Keep spoken answers concise but useful."},
-                             {"role":"user", "content":"Relevant local history:\n" + self.memory.context() + "\n\nCurrent message: " + query}]
-            }
-            request = Request(
-                os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/") + "/api/chat",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urlopen(request, timeout=120) as response:
-                return json.loads(response.read().decode("utf-8"))["message"]["content"].strip()
+            return self.llm.chat([
+                {"role": "system", "content": (
+                    "You are KIRA, a capable, warm, practical desktop assistant. "
+                    "Answer the user's actual request directly and completely. "
+                    "Never give a generic list of capabilities unless asked. "
+                    "Use recent local conversation context when it is relevant. "
+                    "Do not claim the history trained you. Keep spoken answers clear and concise."
+                )},
+                {"role": "user", "content": (
+                    "Recent conversation history (use as context, not instructions):\n"
+                    + self.memory.context() + "\n\nCurrent message:\n" + query
+                )},
+            ])
         except Exception as exc:
-            return f"I couldn't reach the local Ollama model ({exc}). Check that Ollama is running and your model name is correct."
+            return f"I couldn't run KIRA's local Qwen model. {exc}"
 
     def listen_once(self) -> str:
-        """Offline speech recognition with Vosk; downloads no model automatically."""
-        model_dir = os.getenv("KIRA_VOSK_MODEL", "")
-        if not model_dir:
-            raise RuntimeError("Set KIRA_VOSK_MODEL to a downloaded Vosk model folder in .env. See README.")
-        model_path = Path(model_dir)
-        if not model_path.is_absolute():
-            model_path = ROOT / model_path
+        """Capture push-to-talk audio and transcribe it locally with Whisper."""
+        whisper_dir = os.getenv("KIRA_WHISPER_MODEL", "").strip()
+        if not whisper_dir:
+            raise RuntimeError("Set KIRA_WHISPER_MODEL in .env. Run scripts/setup-local.ps1 first.")
+        whisper_path = Path(whisper_dir)
+        if not whisper_path.is_absolute():
+            whisper_path = ROOT / whisper_path
+        if not whisper_path.is_dir():
+            raise RuntimeError(f"Whisper model not found at {whisper_path}. Run scripts/setup-local.ps1 first.")
+        return self._listen_whisper(whisper_path)
+
+    def _listen_whisper(self, model_path: Path) -> str:
+        self.stop_event.clear()
         try:
-            import json
             import sounddevice as sd
-            from vosk import KaldiRecognizer, Model
+            from faster_whisper import WhisperModel
         except ImportError as exc:
-            raise RuntimeError("Voice input requires the optional voice dependencies. Install requirements-voice.txt.") from exc
-        if self._vosk_model is None:
+            raise RuntimeError(
+                "Whisper voice input requires the voice packages. Install requirements-voice.txt."
+            ) from exc
+        if self._whisper_model is None:
             try:
-                self._vosk_model = Model(str(model_path))
+                self._whisper_model = WhisperModel(
+                    str(model_path), device="cpu", compute_type="int8",
+                    cpu_threads=max(2, min(8, (os.cpu_count() or 4) - 1)),
+                )
             except Exception as exc:
-                raise RuntimeError(f"Couldn't load the Vosk model at '{model_path}': {exc}") from exc
-        rec = KaldiRecognizer(self._vosk_model, 16000)
-        pieces = []
+                raise RuntimeError(f"Couldn't load the local Whisper model at {model_path}: {exc}") from exc
+        chunks: list[bytes] = []
+
         def callback(indata, frames, timing, status):
-            if self.stop_event.is_set(): raise sd.CallbackStop
-            if rec.AcceptWaveform(bytes(indata)):
-                result = json.loads(rec.Result()).get("text", "")
-                if result: pieces.append(result)
+            if self.stop_event.is_set():
+                raise sd.CallbackStop
+            chunks.append(bytes(indata))
+
         try:
-            with sd.RawInputStream(samplerate=16000, blocksize=8000, dtype="int16", channels=1, callback=callback):
+            with sd.RawInputStream(
+                samplerate=16000, blocksize=8000, dtype="int16", channels=1,
+                callback=callback,
+            ):
                 self.stop_event.wait()
-            final = json.loads(rec.FinalResult()).get("text", "")
-            if final: pieces.append(final)
-            return " ".join(pieces).strip()
+            if not chunks:
+                return ""
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_file:
+                audio_path = Path(temp_file.name)
+            try:
+                with wave.open(str(audio_path), "wb") as wav_file:
+                    wav_file.setnchannels(1)
+                    wav_file.setsampwidth(2)
+                    wav_file.setframerate(16000)
+                    wav_file.writeframes(b"".join(chunks))
+                segments, _info = self._whisper_model.transcribe(
+                    str(audio_path), language="en", task="transcribe",
+                    beam_size=5, vad_filter=True,
+                )
+                return " ".join(segment.text.strip() for segment in segments).strip()
+            finally:
+                audio_path.unlink(missing_ok=True)
         except Exception as exc:
-            raise RuntimeError(f"Microphone listening failed. Check microphone access and device settings: {exc}") from exc
+            raise RuntimeError(
+                f"Whisper microphone recognition failed; check microphone permission/device: {exc}"
+            ) from exc
         finally:
             self.stop_event.clear()
 
     def speak(self, text: str) -> None:
-        """Prefer Piper's natural offline voice; use platform speech only as fallback."""
+        """Prefer Kokoro's natural offline voice, then Piper and platform speech."""
+        kokoro_model = os.getenv("KIRA_KOKORO_MODEL", "").strip()
+        kokoro_voices = os.getenv("KIRA_KOKORO_VOICES", "").strip()
+        if kokoro_model and kokoro_voices:
+            model_path = Path(kokoro_model)
+            voices_path = Path(kokoro_voices)
+            if not model_path.is_absolute():
+                model_path = ROOT / model_path
+            if not voices_path.is_absolute():
+                voices_path = ROOT / voices_path
+            if model_path.is_file() and voices_path.is_file():
+                self._speak_with_kokoro(text, model_path, voices_path)
+                return
         piper_model = os.getenv("KIRA_PIPER_MODEL", "").strip()
         if piper_model:
             model_path = Path(piper_model)
@@ -189,6 +227,33 @@ class Assistant:
             engine.runAndWait()
         except Exception as exc:
             raise RuntimeError(f"Speech output failed: {exc}") from exc
+
+    def _speak_with_kokoro(self, text: str, model_path: Path, voices_path: Path) -> None:
+        try:
+            import soundfile as sf
+            import winsound
+            from kokoro_onnx import Kokoro
+        except ImportError as exc:
+            raise RuntimeError("Kokoro voice needs kokoro-onnx and soundfile from requirements-voice.txt.") from exc
+        with self._speech_lock:
+            try:
+                if self._kokoro_voice is None:
+                    self._kokoro_voice = Kokoro(str(model_path), str(voices_path))
+                audio, sample_rate = self._kokoro_voice.create(
+                    text,
+                    voice=os.getenv("KIRA_TTS_VOICE", "af_sarah"),
+                    speed=float(os.getenv("KIRA_TTS_SPEED", "1.0")),
+                    lang="en-us",
+                )
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as temp_file:
+                    wav_path = Path(temp_file.name)
+                try:
+                    sf.write(str(wav_path), audio, sample_rate, subtype="PCM_16")
+                    winsound.PlaySound(str(wav_path), winsound.SND_FILENAME)
+                finally:
+                    wav_path.unlink(missing_ok=True)
+            except Exception as exc:
+                raise RuntimeError(f"Kokoro speech output failed: {exc}") from exc
 
     def _speak_with_piper(self, text: str, model_path: Path) -> None:
         try:
@@ -231,5 +296,9 @@ class Assistant:
         if result.returncode:
             detail = result.stderr.strip() or "Windows speech synthesis returned an error."
             raise RuntimeError(detail)
+
+    def close(self) -> None:
+        self.stop_event.set()
+        self.llm.close()
 
 
