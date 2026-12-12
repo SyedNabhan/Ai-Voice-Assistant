@@ -12,7 +12,7 @@ class LocalLLMTests(unittest.TestCase):
     def test_uses_local_openai_compatible_chat_endpoint(self, open_url):
         response = Mock()
         response.read.return_value = json.dumps({
-            "choices": [{"message": {"content": "Paris is the capital of France."}}]
+            "choices": [{"message": {"content": "**Paris** is the capital of France."}}]
         }).encode()
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
