@@ -9,7 +9,7 @@
 - **Desktop dashboard:** dark, responsive Tkinter interface with chat, hands-free voice controls, status, and memory access.
 - **Offline speech recognition:** local Vosk wake-word detection listens for “Kira”, “Hey Kira”, or “Hello Kira”; Faster Whisper small English transcribes each utterance after 650 ms of silence.
 - **Natural offline voice:** Kokoro neural TTS provides multiple realistic voices locally; Piper and Windows speech remain fallbacks.
-- **Local conversational AI:** Qwen3.5 9B at Q4_K_M (4-bit quantized) runs through the bundled llama.cpp Vulkan server. No cloud account or Ollama install is needed.
+- **Local conversational AI:** Qwen3.5 4B at Q4_K_M (4-bit quantized) runs through the bundled llama.cpp Vulkan server. Its smaller footprint improves response speed on 8 GB graphics cards. No cloud account or Ollama install is needed.
 - **Web search:** launches DuckDuckGo in your browser; searches require an internet connection.
 - **Persistent memory:** appends conversations to `data/history.md` and supplies recent history as context. This is retrieval/context, not model training. Clear it in the app or delete the file.
 - **Simple offline commands:** time, help, open common sites, and search the web.
@@ -27,7 +27,7 @@
    python main.py
    ```
 
-The setup script installs local speech packages and downloads the llama.cpp runtime, Qwen3.5 9B Q4_K_M model, Faster Whisper small English model, and Kokoro voice. It writes local paths to `.env`. Downloads happen once; chat, voice recognition, and speech then run offline. The Qwen model is about 5.7 GB; keep at least 8 GB available for downloads and runtime files.
+The setup script installs local speech packages and downloads the llama.cpp runtime, Qwen3.5 4B Q4_K_M model, Faster Whisper small English model, and Kokoro voice. It writes local paths to `.env`. Downloads happen once; chat, voice recognition, and speech then run offline. The Qwen model is about 2.8 GB. Smaller local models are faster but do not match hosted models such as Claude Sonnet in complex reasoning.
 
 ## Voice setup details
 
@@ -39,11 +39,11 @@ python -m pip install -r requirements-voice.txt
 
 Wake-word listening starts automatically. Say “Kira”, “Hey Kira”, or “Hello Kira”, then give a request. You can pause briefly after the wake word or say the whole request in one go. KIRA ends capture after about 650 ms of silence, transcribes locally, answers, and speaks the reply. Use **DISABLE WAKE WORD** whenever you want the microphone off. Audio is processed on your computer and never uploaded. The first launch warms the models; later requests are quicker while the app stays open.
 
-If background noise keeps triggering capture, raise `KIRA_VAD_THRESHOLD` in `.env`; if quiet speech is missed, lower it. Adjust `KIRA_SILENCE_MS` to change how long KIRA waits before transcribing.
+If background noise keeps triggering capture, raise `KIRA_VAD_THRESHOLD` in `.env`; if quiet speech is missed, lower it. Adjust `KIRA_SILENCE_MS` to change how long KIRA waits before transcribing. KIRA briefly shows the phrase it heard in the text box while it finishes transcription, then submits it to the assistant.
 
 ## Local language model and GPU memory
 
-KIRA uses Qwen3.5 9B Q4_K_M from the [Unsloth GGUF release](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) with the official [llama.cpp runtime](https://github.com/ggml-org/llama.cpp). The quantized weights are approximately 5.7 GB. On a PC with 8 GB VRAM, KIRA uses the Vulkan GPU backend and a 4,096-token context to leave room for runtime memory. If full GPU offload does not fit, KIRA retries with fewer GPU layers and then CPU-only inference. CPU fallback works, but is slower.
+KIRA uses Qwen3.5 4B Q4_K_M from the [ggml-org GGUF release](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF) with the official [llama.cpp runtime](https://github.com/ggml-org/llama.cpp). The quantized weights are approximately 2.8 GB. On a PC with 8 GB VRAM, KIRA uses the Vulkan GPU backend and a 16,384-token context. If full GPU offload does not fit, KIRA retries with fewer GPU layers and then CPU-only inference. CPU fallback works, but is slower. Replies stream into the chat as the local model generates them.
 
 The GGUF model, runtime, Whisper model, and Kokoro voice are stored under `.models/`. They are ignored by Git because the model weights are several gigabytes. Do not commit or upload `.models/`.
 
