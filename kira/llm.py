@@ -53,10 +53,10 @@ class LocalLLM:
             "model": "kira-local",
             "messages": messages,
             "stream": on_token is not None,
-            "temperature": 0.7,
-            "top_p": 0.8,
+            "temperature": 0.2,
+            "top_p": 0.85,
             "top_k": 20,
-            "max_tokens": int(os.getenv("KIRA_MAX_RESPONSE_TOKENS", "192")),
+            "max_tokens": int(os.getenv("KIRA_MAX_RESPONSE_TOKENS", "384")),
             "chat_template_kwargs": {"enable_thinking": False},
         }
         request = Request(
