@@ -50,7 +50,7 @@ class KiraGuiIntegrationTests(unittest.TestCase):
         self.assertLessEqual(footer.winfo_y() + footer.winfo_height(), self.root.winfo_height())
         self.app.input.insert(0, "help")
         self.app.send()
-        self.assertTrue(self.wait_for(lambda: "I can tell the time" in self.app.chat.get("1.0", "end")))
+        self.assertTrue(self.wait_for(lambda: "local AI" in self.app.chat.get("1.0", "end")))
         self.assertIn("help", self.app.ai.memory.context())
         self.app.ai.speak.assert_called_once()
 
@@ -59,13 +59,13 @@ class KiraGuiIntegrationTests(unittest.TestCase):
         self.app.input.insert(0, "help")
         self.app.send()
         self.assertTrue(self.wait_for(lambda: "SPEECH OUTPUT UNAVAILABLE" in self.app.status.get()))
-        self.assertIn("I can tell the time", self.app.chat.get("1.0", "end"))
+        self.assertIn("local AI", self.app.chat.get("1.0", "end"))
 
     def test_microphone_configuration_problem_is_shown_and_button_resets(self):
-        with patch.dict(os.environ, {"KIRA_VOSK_MODEL": ""}), patch("kira.gui.messagebox.showinfo") as showinfo:
+        with patch.dict(os.environ, {"KIRA_WHISPER_MODEL": ""}), patch("kira.gui.messagebox.showinfo") as showinfo:
             self.app.toggle_voice()
             self.assertTrue(self.wait_for(lambda: showinfo.called))
-        self.assertIn("KIRA_VOSK_MODEL", showinfo.call_args.args[1])
+        self.assertIn("KIRA_WHISPER_MODEL", showinfo.call_args.args[1])
         self.assertFalse(self.app.listening)
         self.assertEqual(self.app.listen_button.cget("text"), "🎙 LISTEN")
 
@@ -79,3 +79,4 @@ class KiraGuiIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
