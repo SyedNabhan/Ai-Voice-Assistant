@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -33,6 +34,19 @@ class LocalLLM:
         self._lock = threading.Lock()
         self._logs = None
 
+    @property
+    def model_label(self) -> str:
+        name = self.model_path.stem
+        if name.casefold() == "qwen3.5-9b-q4_k_m":
+            return "Qwen3.5 9B Q4_K_M (4-bit)"
+        return name.replace("-", " ")
+
+    def identity(self) -> str:
+        return (
+            f"I use {self.model_label}, running locally through llama.cpp. "
+            "KIRA does not use Ollama or a cloud API."
+        )
+
     def chat(self, messages: list[dict[str, str]]) -> str:
         self._ensure_server()
         payload = {
@@ -60,6 +74,10 @@ class LocalLLM:
             answer = data["choices"][0]["message"]["content"].strip()
             if not answer:
                 raise RuntimeError("The local model returned an empty answer.")
+            # The Tk chat view is plain text, so remove common Markdown wrappers.
+            answer = re.sub(r"\*\*(.+?)\*\*", r"\1", answer, flags=re.DOTALL)
+            answer = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", answer)
+            answer = re.sub(r"`([^`\n]+)`", r"\1", answer)
             return answer
         except Exception as exc:
             raise RuntimeError(f"Local Qwen chat failed: {exc}") from exc
