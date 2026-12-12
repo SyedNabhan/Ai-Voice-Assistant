@@ -23,7 +23,7 @@ class KiraGuiIntegrationTests(unittest.TestCase):
 
     def tearDown(self):
         try:
-            self.root.destroy()
+            self.app.close()
         except tk.TclError:
             pass
         self.tmp.cleanup()
@@ -71,6 +71,13 @@ class KiraGuiIntegrationTests(unittest.TestCase):
             self.assertFalse(self.app.wake_enabled)
             self.assertEqual(self.app.wake_button.cget("text"), "ENABLE WAKE WORD")
             stop.assert_called_once()
+
+    def test_voice_transcript_is_shown_then_submitted_to_the_assistant(self):
+        self.app.ai.respond = Mock(return_value="Yes, I can hear you.")
+        self.app.events.put(("voice_heard", "kira can you hear me"))
+        self.app.events.put(("voice_command", "Can you hear me?"))
+        self.assertTrue(self.wait_for(lambda: "Yes, I can hear you." in self.app.chat.get("1.0", "end")))
+        self.assertEqual(self.app.ai.respond.call_args.args[0], "Can you hear me?")
 
     def test_clear_memory_button_handler_clears_local_history(self):
         self.app.ai.memory.add("You", "remove this fact")
