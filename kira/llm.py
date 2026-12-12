@@ -56,7 +56,7 @@ class LocalLLM:
             "temperature": 0.7,
             "top_p": 0.8,
             "top_k": 20,
-            "max_tokens": 384,
+            "max_tokens": int(os.getenv("KIRA_MAX_RESPONSE_TOKENS", "192")),
             "chat_template_kwargs": {"enable_thinking": False},
         }
         request = Request(
@@ -104,6 +104,10 @@ class LocalLLM:
                     f"llama.cpp server not found at {self.server_path}. Run scripts/setup-local.ps1 first."
                 )
             self._start_server()
+
+    def start(self) -> None:
+        """Warm the local model before the first user request."""
+        self._ensure_server()
 
     def _start_server(self) -> None:
         self.server_path.parent.mkdir(parents=True, exist_ok=True)
@@ -177,4 +181,3 @@ class LocalLLM:
         if self._logs:
             self._logs.close()
             self._logs = None
-
