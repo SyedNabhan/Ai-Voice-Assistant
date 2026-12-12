@@ -39,6 +39,17 @@ class MemoryTests(unittest.TestCase):
             memory.add("You", "x" * 1000)
             self.assertLessEqual(len(memory.context(128)), 128)
 
+    def test_model_context_filters_deprecated_ollama_answers_but_keeps_user_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = Memory(Path(directory) / "history.md")
+            memory.add("You", "Which model do you use?")
+            memory.add("KIRA", "Install Ollama and set KIRA_OLLAMA_MODEL in .env.")
+            memory.add("You", "I prefer concise answers.")
+            context = memory.context_for_model()
+            self.assertIn("Which model do you use?", context)
+            self.assertIn("I prefer concise answers.", context)
+            self.assertNotIn("KIRA_OLLAMA_MODEL", context)
+
     def test_env_loader_ignores_comments_and_does_not_override_existing_values(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
@@ -115,6 +126,15 @@ class AssistantCommandTests(unittest.TestCase):
         self.assertEqual(answer, "Your favorite color is blue.")
         messages = self.ai.llm.chat.call_args.args[0]
         self.assertIn("favorite color is blue", messages[1]["content"])
+        self.assertIn("actual local model", messages[0]["content"])
+
+    def test_model_identity_question_uses_runtime_configuration(self):
+        self.ai.llm.chat = Mock(side_effect=AssertionError("identity must come from config"))
+        answer = self.ai.respond("Which model do you use?")
+        self.assertIn("Qwen3.5 9B Q4_K_M", answer)
+        self.assertIn("llama.cpp", answer)
+        self.assertIn("does not use Ollama", answer)
+        self.ai.llm.chat.assert_not_called()
 
     def test_local_model_unavailable_is_graceful(self):
         self.ai.llm.chat = Mock(side_effect=RuntimeError("server not ready"))
