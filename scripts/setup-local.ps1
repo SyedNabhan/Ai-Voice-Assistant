@@ -3,79 +3,81 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectRoot
 
 $Python = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
-if (-not (Test-Path -LiteralPath $Python)) { $Python = (Get-Command python).Source }
+if (-not (Test-Path -LiteralPath $Python)) { $Python = (Get-Command python -ErrorAction Stop).Source }
 $Models = Join-Path $ProjectRoot '.models'
-$VoskDir = Join-Path $Models 'vosk-model-small-en-us-0.15'
-$PiperDir = Join-Path $Models 'piper'
-New-Item -ItemType Directory -Force -Path $Models, $PiperDir | Out-Null
+$LlmDir = Join-Path $Models 'llm'
+$RuntimeDir = Join-Path $Models 'llama.cpp'
+$WhisperDir = Join-Path $Models 'whisper-small.en'
+$KokoroDir = Join-Path $Models 'kokoro'
+New-Item -ItemType Directory -Force -Path $LlmDir, $RuntimeDir, $WhisperDir, $KokoroDir | Out-Null
 
-Write-Host 'Installing free local voice packages...'
+Write-Host 'Installing KIRA offline speech packages...'
 & $Python -m pip install -r requirements-voice.txt
 if ($LASTEXITCODE -ne 0) { throw 'Could not install voice dependencies.' }
 
-if (-not (Test-Path -LiteralPath (Join-Path $VoskDir 'am\final.mdl'))) {
-    $Archive = Join-Path $Models 'vosk-model-small-en-us-0.15.zip'
-    Write-Host 'Downloading the Vosk English speech-recognition model...'
-    Invoke-WebRequest -Uri 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip' -OutFile $Archive
-    Expand-Archive -LiteralPath $Archive -DestinationPath $Models -Force
-    Remove-Item -LiteralPath $Archive -Force
+$RuntimeExe = Join-Path $RuntimeDir 'llama-server.exe'
+if (-not (Test-Path -LiteralPath $RuntimeExe)) {
+    $RuntimeZip = Join-Path $RuntimeDir 'llama-vulkan-win64.zip'
+    Write-Host 'Downloading the portable llama.cpp Vulkan runtime...'
+    & curl.exe -L --fail --retry 3 -o $RuntimeZip 'https://github.com/ggml-org/llama.cpp/releases/download/b13170/llama-b13170-bin-win-vulkan-x64.zip'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the llama.cpp runtime.' }
+    Expand-Archive -LiteralPath $RuntimeZip -DestinationPath $RuntimeDir -Force
+}
+if (-not (Test-Path -LiteralPath $RuntimeExe)) { throw 'The llama.cpp archive did not contain llama-server.exe.' }
+
+$LlmPath = Join-Path $LlmDir 'Qwen3.5-9B-Q4_K_M.gguf'
+if (-not (Test-Path -LiteralPath $LlmPath) -or (Get-Item -LiteralPath $LlmPath).Length -lt 5000000000) {
+    Write-Host 'Downloading Qwen3.5 9B, 4-bit quantized (about 5.7 GB)...'
+    & curl.exe -L --fail --retry 5 --continue-at - -o $LlmPath 'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf?download=true'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the Qwen model.' }
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $PiperDir 'en_US-lessac-medium.onnx'))) {
-    Write-Host 'Downloading the Piper neural voice...'
-    & $Python -m piper_tts.download_voices --download-dir $PiperDir en_US-lessac-medium
-    if ($LASTEXITCODE -ne 0) { throw 'Could not download the Piper voice.' }
+$WhisperModel = Join-Path $WhisperDir 'model.bin'
+if (-not (Test-Path -LiteralPath $WhisperModel)) {
+    Write-Host 'Downloading the English Whisper small speech model...'
+    & $Python -c 'from huggingface_hub import snapshot_download; snapshot_download("Systran/faster-whisper-small.en", local_dir=".models/whisper-small.en")'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the Whisper model.' }
 }
 
-$Ollama = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
-if (-not (Test-Path -LiteralPath $Ollama)) {
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        throw 'Install Ollama from https://ollama.com/download/windows, then run this script again.'
-    }
-    Write-Host 'Installing the official Ollama Windows package...'
-    winget install --id Ollama.Ollama --exact --silent --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0 -and -not (Test-Path -LiteralPath $Ollama)) {
-        throw 'Could not install Ollama. Install it from https://ollama.com/download/windows, then rerun this script.'
-    }
+if (-not (Test-Path -LiteralPath (Join-Path $KokoroDir 'kokoro-v1.0.onnx'))) {
+    Write-Host 'Downloading Kokoro natural speech model...'
+    & curl.exe -L --fail --retry 3 -o (Join-Path $KokoroDir 'kokoro-v1.0.onnx') 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the Kokoro voice model.' }
 }
-if (-not (Test-Path -LiteralPath $Ollama)) { $Ollama = (Get-Command ollama -ErrorAction Stop).Source }
+if (-not (Test-Path -LiteralPath (Join-Path $KokoroDir 'voices-v1.0.bin'))) {
+    & curl.exe -L --fail --retry 3 -o (Join-Path $KokoroDir 'voices-v1.0.bin') 'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the Kokoro voice data.' }
+}
+if (-not (Test-Path -LiteralPath '.models\piper\en_US-lessac-medium.onnx')) {
+    New-Item -ItemType Directory -Force -Path '.models\piper' | Out-Null
+    & $Python -m piper_tts.download_voices --download-dir '.models\piper' en_US-lessac-medium
+    if ($LASTEXITCODE -ne 0) { throw 'Could not download the fallback Piper voice.' }
+}
 
 $Settings = [ordered]@{
-    KIRA_VOSK_MODEL = '.models/vosk-model-small-en-us-0.15'
+    KIRA_LLM_MODEL_PATH = '.models/llm/Qwen3.5-9B-Q4_K_M.gguf'
+    KIRA_LLAMA_SERVER = '.models/llama.cpp/llama-server.exe'
+    KIRA_GPU_LAYERS = '99'
+    KIRA_CONTEXT_TOKENS = '4096'
+    KIRA_LLM_HOST = 'http://127.0.0.1:11435'
+    KIRA_WHISPER_MODEL = '.models/whisper-small.en'
+    KIRA_KOKORO_MODEL = '.models/kokoro/kokoro-v1.0.onnx'
+    KIRA_KOKORO_VOICES = '.models/kokoro/voices-v1.0.bin'
+    KIRA_TTS_VOICE = 'af_sarah'
+    KIRA_TTS_SPEED = '1.0'
     KIRA_PIPER_MODEL = '.models/piper/en_US-lessac-medium.onnx'
-    KIRA_OLLAMA_MODEL = 'qwen3:4b-instruct'
-    OLLAMA_HOST = 'http://127.0.0.1:11434'
 }
 $EnvFile = Join-Path $ProjectRoot '.env'
 $Lines = @()
-if (Test-Path -LiteralPath $EnvFile) { $Lines = @(Get-Content -LiteralPath $EnvFile) }
+if (Test-Path -LiteralPath $EnvFile) { $Lines = @(Get-Content -LiteralPath $EnvFile | Where-Object { $_ -notmatch '^\s*(KIRA_VOSK_MODEL|KIRA_OLLAMA_MODEL|OLLAMA_HOST)=' }) }
 foreach ($Key in $Settings.Keys) {
     $Value = $Settings[$Key]
     $Found = $false
     for ($i = 0; $i -lt $Lines.Count; $i++) {
-        if ($Lines[$i] -match "^\s*$([regex]::Escape($Key))=") {
-            $Lines[$i] = "$Key=$Value"
-            $Found = $true
-        }
+        if ($Lines[$i] -match "^\s*$([regex]::Escape($Key))=") { $Lines[$i] = "$Key=$Value"; $Found = $true }
     }
     if (-not $Found) { $Lines += "$Key=$Value" }
 }
 Set-Content -LiteralPath $EnvFile -Value $Lines -Encoding utf8
-
-try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 2 }
-catch {
-    Write-Host 'Starting the local Ollama service...'
-    Start-Process -FilePath $Ollama -ArgumentList 'serve' -WindowStyle Hidden | Out-Null
-    $Ready = $false
-    for ($i = 0; $i -lt 30; $i++) {
-        Start-Sleep -Seconds 1
-        try { $null = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/version' -TimeoutSec 2; $Ready = $true; break } catch {}
-    }
-    if (-not $Ready) { throw 'Ollama did not start on port 11434.' }
-}
-
-Write-Host 'Downloading the Qwen 3 4B local chat model (about 2.5 GB)...'
-& $Ollama pull qwen3:4b-instruct
-if ($LASTEXITCODE -ne 0) { throw 'Could not download the local Qwen model.' }
-Write-Host 'KIRA offline speech, neural voice, and chat models are ready.'
+Write-Host 'KIRA local AI, speech recognition, and Kokoro voice are ready. No API keys or Ollama needed.'
 
