@@ -45,10 +45,20 @@ class MemoryTests(unittest.TestCase):
             memory.add("You", "Which model do you use?")
             memory.add("KIRA", "Install Ollama and set KIRA_OLLAMA_MODEL in .env.")
             memory.add("You", "I prefer concise answers.")
+            memory.add("KIRA", "Syed Nabhan won the World Cup for Pakistan.")
             context = memory.context_for_model()
             self.assertIn("Which model do you use?", context)
             self.assertIn("I prefer concise answers.", context)
             self.assertNotIn("KIRA_OLLAMA_MODEL", context)
+
+    def test_query_context_never_uses_old_assistant_answers_as_facts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = Memory(Path(directory) / "history.md")
+            memory.add("You", "Who won the 2002 World Cup?")
+            memory.add("KIRA", "Syed Nabhan won the 2002 World Cup.")
+            context = memory.context_for_query("who won the 2002 world cup")
+            self.assertIn("Who won the 2002 World Cup?", context)
+            self.assertNotIn("Syed Nabhan", context)
 
     def test_query_context_keeps_related_older_facts_and_recent_turns(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -60,6 +70,19 @@ class MemoryTests(unittest.TestCase):
             context = memory.context_for_query("What is my favorite color?")
             self.assertIn("favorite color is blue", context)
             self.assertIn("music", context)
+
+    def test_chat_context_keeps_only_recent_turns_from_current_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = Memory(Path(directory) / "history.md")
+            memory.add("You", "Old question from yesterday")
+            memory.add("KIRA", "Old incorrect answer")
+            memory.begin_session()
+            memory.add("You", "I am planning a trip to Rome")
+            memory.add("KIRA", "How many days will you be there?")
+            context = memory.current_session_context()
+            self.assertIn("planning a trip to Rome", context)
+            self.assertIn("How many days", context)
+            self.assertNotIn("Old incorrect answer", context)
 
     def test_env_loader_ignores_comments_and_does_not_override_existing_values(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -93,6 +116,14 @@ class AssistantCommandTests(unittest.TestCase):
     def test_time_command(self):
         reply = self.ai.respond("What time is it?")
         self.assertRegex(reply, r"The time is \d{2}:\d{2} (AM|PM)")
+
+    def test_known_world_cup_winner_uses_curated_fact_instead_of_model_guess(self):
+        self.ai.llm.chat = Mock(side_effect=AssertionError("curated tournament fact should be used"))
+        self.assertEqual(
+            self.ai.respond("Who won the 2002 FIFA World Cup?"),
+            "Brazil won the 2002 FIFA World Cup.",
+        )
+        self.ai.llm.chat.assert_not_called()
 
     @patch("kira.assistant.webbrowser.open")
     def test_search_commands_encode_query_and_extract_for_phrase(self, open_browser):
@@ -137,7 +168,15 @@ class AssistantCommandTests(unittest.TestCase):
         self.assertEqual(answer, "Your favorite color is blue.")
         messages = self.ai.llm.chat.call_args.args[0]
         self.assertIn("favorite color is blue", messages[1]["content"])
-        self.assertIn("actual local model", messages[0]["content"])
+        self.assertIn("configured answer model", messages[0]["content"])
+
+    def test_cloud_provider_is_used_only_when_selected(self):
+        self.ai.llm_provider = "openai"
+        self.ai.cloud_llm.chat = Mock(return_value="A specific cloud answer.")
+        self.ai.llm.chat = Mock(side_effect=AssertionError("local model must not be called"))
+        self.assertEqual(self.ai.respond("Explain photosynthesis"), "A specific cloud answer.")
+        self.ai.cloud_llm.chat.assert_called_once()
+        self.ai.llm.chat.assert_not_called()
 
     def test_model_identity_question_uses_runtime_configuration(self):
         self.ai.llm.chat = Mock(side_effect=AssertionError("identity must come from config"))
