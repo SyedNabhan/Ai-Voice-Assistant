@@ -10,6 +10,7 @@
 - **Offline speech recognition:** local Vosk wake-word detection listens for “Kira”, “Hey Kira”, or “Hello Kira”; Faster Whisper small English transcribes each utterance after 650 ms of silence.
 - **Natural offline voice:** Kokoro neural TTS provides multiple realistic voices locally; Piper and Windows speech remain fallbacks.
 - **Local conversational AI:** Qwen3.5 4B at Q4_K_M (4-bit quantized) runs through the bundled llama.cpp Vulkan server. Its smaller footprint improves response speed on 8 GB graphics cards. No cloud account or Ollama install is needed.
+- **Optional stronger cloud chat:** switch `KIRA_LLM_PROVIDER=openai` and add your own API key to `.env`. KIRA uses the OpenAI Responses API, streams answers, and requests `store=false`. Cloud requests send conversation text to the provider and may incur usage charges. Local mode remains the default.
 - **Web search:** launches DuckDuckGo in your browser; searches require an internet connection.
 - **Persistent memory:** appends conversations to `data/history.md` and supplies recent history as context. This is retrieval/context, not model training. Clear it in the app or delete the file.
 - **Simple offline commands:** time, help, open common sites, and search the web.
@@ -37,7 +38,7 @@ The setup script above installs and downloads the local voice engines. To instal
 python -m pip install -r requirements-voice.txt
 ```
 
-Wake-word listening starts automatically. Say “Kira”, “Hey Kira”, or “Hello Kira”, then give a request. You can pause briefly after the wake word or say the whole request in one go. KIRA ends capture after about 650 ms of silence, transcribes locally, answers, and speaks the reply. Use **DISABLE WAKE WORD** whenever you want the microphone off. Audio is processed on your computer and never uploaded. The first launch warms the models; later requests are quicker while the app stays open.
+Wake-word listening starts automatically. Say “Kira”, “Hey Kira”, or “Hello Kira”, then give a request. You can pause briefly after the wake word or say the whole request in one go. KIRA checks that the wake phrase is clear, then ends capture after about 750 ms of silence. Unconfirmed speech is not copied into the prompt. Use **DISABLE WAKE WORD** whenever you want the microphone off. Audio is processed on your computer and never uploaded. The first launch warms the models; later requests are quicker while the app stays open.
 
 If background noise keeps triggering capture, raise `KIRA_VAD_THRESHOLD` in `.env`; if quiet speech is missed, lower it. Adjust `KIRA_SILENCE_MS` to change how long KIRA waits before transcribing. KIRA briefly shows the phrase it heard in the text box while it finishes transcription, then submits it to the assistant.
 
@@ -47,13 +48,31 @@ KIRA uses Qwen3.5 4B Q4_K_M from the [ggml-org GGUF release](https://huggingface
 
 The GGUF model, runtime, Whisper model, and Kokoro voice are stored under `.models/`. They are ignored by Git because the model weights are several gigabytes. Do not commit or upload `.models/`.
 
-## API keys
+## Optional online model
 
-**None are required.** Chat, speech recognition, and speech output run locally. DuckDuckGo search opens in a browser and needs internet access.
+Local mode needs no API key and keeps chat, speech recognition, and speech output on the computer. To use the online model, open `.env` and set:
+
+```dotenv
+KIRA_LLM_PROVIDER=openai
+KIRA_OPENAI_API_KEY=your_api_key_here
+KIRA_OPENAI_MODEL=gpt-6.2-sol
+```
+
+Restart KIRA after changing `.env`. The model name can be changed to any model enabled for your API account. API usage may be billed by the provider. Never share or commit `.env`; it is ignored by Git. Set `KIRA_LLM_PROVIDER=local` to return to offline chat.
 
 ## Privacy and memory
 
 All conversation history is stored in the ignored local file `data/history.md`. KIRA supplies a bounded recent portion to its local Qwen model as context, so it can refer to facts from prior messages. It does not train or fine-tune itself. Use **CLEAR MEMORY** to delete the log. Do not share this file when publishing the project.
+
+## Run text answer checks
+
+With the local model downloaded and configured, run a 20-question text-only regression check (no microphone is opened):
+
+```powershell
+python scripts/evaluate_text.py
+```
+
+It checks stable facts, basic reasoning, a false premise, and a question KIRA cannot know without user-provided information. These checks catch regressions; they cannot prove that an LLM will never hallucinate.
 
 ## Run the scenario checks
 
