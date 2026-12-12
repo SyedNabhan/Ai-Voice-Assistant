@@ -50,6 +50,17 @@ class MemoryTests(unittest.TestCase):
             self.assertIn("I prefer concise answers.", context)
             self.assertNotIn("KIRA_OLLAMA_MODEL", context)
 
+    def test_query_context_keeps_related_older_facts_and_recent_turns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = Memory(Path(directory) / "history.md")
+            memory.add("You", "Remember that my favorite color is blue")
+            memory.add("KIRA", "I'll remember that your favorite color is blue.")
+            memory.add("You", "Let's talk about music")
+            memory.add("KIRA", "Sure, what kind of music do you enjoy?")
+            context = memory.context_for_query("What is my favorite color?")
+            self.assertIn("favorite color is blue", context)
+            self.assertIn("music", context)
+
     def test_env_loader_ignores_comments_and_does_not_override_existing_values(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
@@ -131,7 +142,7 @@ class AssistantCommandTests(unittest.TestCase):
     def test_model_identity_question_uses_runtime_configuration(self):
         self.ai.llm.chat = Mock(side_effect=AssertionError("identity must come from config"))
         answer = self.ai.respond("Which model do you use?")
-        self.assertIn("Qwen3.5 9B Q4_K_M", answer)
+        self.assertIn("Qwen3.5 4B Q4_K_M", answer)
         self.assertIn("llama.cpp", answer)
         self.assertIn("does not use Ollama", answer)
         self.ai.llm.chat.assert_not_called()
@@ -270,4 +281,3 @@ class AssistantCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
