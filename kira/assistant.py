@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
 from kira.llm import LocalLLM
-from kira.cloud_llm import OpenAIResponses
+from kira.groq_llm import GroqChat
 from kira.facts import fifa_winner_answer
 from kira.voice import WakeWordListener
 
@@ -135,15 +135,15 @@ class Assistant:
         self._kokoro_voice = None
         self._whisper_model = None
         self.llm = LocalLLM()
-        self.cloud_llm = OpenAIResponses()
+        self.groq_llm = GroqChat()
         self.llm_provider = os.getenv("KIRA_LLM_PROVIDER", "local").strip().casefold()
-        if self.llm_provider not in {"local", "openai"}:
+        if self.llm_provider not in {"local", "groq"}:
             self.llm_provider = "local"
         self.voice = os.getenv("KIRA_VOICE", "")
 
     @property
     def active_llm(self):
-        return self.cloud_llm if self.llm_provider == "openai" else self.llm
+        return self.groq_llm if self.llm_provider == "groq" else self.llm
 
     def respond(self, text: str, on_token=None, source: str = "typed") -> str:
         query = text.strip()
@@ -193,8 +193,8 @@ class Assistant:
 
     def _chat(self, query: str, on_token=None) -> str:
         try:
-            provider = "local Qwen model" if self.llm_provider == "local" else "online model"
-            model = self.llm.model_label if self.llm_provider == "local" else self.cloud_llm.model
+            provider = "local Qwen model" if self.llm_provider == "local" else "online Groq model"
+            model = self.llm.model_label if self.llm_provider == "local" else self.groq_llm.model
             return self.active_llm.chat([
                 {"role": "system", "content": (
                     "You are KIRA, a helpful conversational assistant in a desktop app. "
@@ -226,7 +226,7 @@ class Assistant:
         except Exception as exc:
             if self.llm_provider == "local":
                 return f"I couldn't run KIRA's local Qwen model. {exc}"
-            return f"I couldn't reach KIRA's online model. {exc}"
+            return f"I couldn't reach KIRA's online Groq model. {exc}"
 
     def listen_once(self) -> str:
         """Legacy push-to-talk helper; the desktop app uses the hands-free wake listener."""
