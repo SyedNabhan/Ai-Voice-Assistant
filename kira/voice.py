@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 
-WAKE_ALIASES = {"kira", "kiro", "kiera", "keira", "kyra", "kiara"}
+WAKE_ALIASES = {"kira", "kiro", "kiera", "keira"}
 
 
 def wake_prefix(result: dict) -> tuple[int, float] | None:
@@ -26,7 +26,18 @@ def wake_prefix(result: dict) -> tuple[int, float] | None:
         prefix = 2
     elif tokens and tokens[0] in WAKE_ALIASES:
         prefix = 1
+    elif len(tokens) >= 2 and tokens[0] in {"hey", "hello"} and tokens[1] == "cure":
+        # The small Vosk English model sometimes hears spoken “Kira” as “cure”.
+        prefix = 2
     if not prefix:
+        return None
+
+    wake_index = prefix - 1
+    confidence = float(words[wake_index].get("conf", 1.0)) if words and len(words) >= prefix else 1.0
+    # A lone wake word can be quiet and brief, but an inline wake word must be
+    # reasonably clear so ordinary sentences do not accidentally arm capture.
+    minimum_confidence = 0.20 if prefix == 1 and len(tokens) == 1 else 0.30
+    if confidence < minimum_confidence:
         return None
 
     if words and len(words) >= prefix:
@@ -49,8 +60,8 @@ class WakeWordListener:
 
     def __init__(self, model_path: Path):
         self.model_path = model_path
-        self.threshold = float(os.getenv("KIRA_VAD_THRESHOLD", "120"))
-        self.silence_seconds = max(0.3, int(os.getenv("KIRA_SILENCE_MS", "650")) / 1000)
+        self.threshold = float(os.getenv("KIRA_VAD_THRESHOLD", "280"))
+        self.silence_seconds = max(0.45, int(os.getenv("KIRA_SILENCE_MS", "750")) / 1000)
         self.max_utterance_seconds = max(5, int(os.getenv("KIRA_MAX_UTTERANCE_SECONDS", "18")))
         self.wake_arm_seconds = max(3, int(os.getenv("KIRA_WAKE_ARM_SECONDS", "8")))
 
@@ -90,7 +101,14 @@ class WakeWordListener:
         noise_floor = 40.0
         silence = 0.0
         duration = 0.0
-        block_seconds = 0.2
+
+        def voiced_seconds(pcm: bytes) -> float:
+            block = 3200  # 100 ms at 16 kHz, mono, int16
+            return sum(
+                min(block, len(pcm) - offset) / 32000.0
+                for offset in range(0, len(pcm), block)
+                if rms_level(pcm[offset:offset + block]) >= self.threshold
+            )
 
         def process_utterance(pcm: bytes) -> None:
             nonlocal armed_until
@@ -100,11 +118,10 @@ class WakeWordListener:
             result = json.loads(recognizer.FinalResult())
             recognized = result.get("text", "").strip()
             now = time.monotonic()
-            if recognized:
-                emit("voice_heard", recognized)
-
             if armed_until and now <= armed_until:
                 armed_until = 0.0
+                if recognized:
+                    emit("voice_heard", recognized)
                 emit("transcribing", "TRANSCRIBING YOUR REQUEST…")
                 command = transcribe(pcm)
                 if command:
@@ -120,10 +137,11 @@ class WakeWordListener:
                 return
 
             prefix_count, end_time = wake
+            emit("voice_heard", recognized)
             emit("wake_heard", "KIRA HEARD · LISTENING FOR YOUR REQUEST")
             cut = max(0, int((end_time + 0.06) * 16000 * 2))
             command_audio = pcm[cut:]
-            if len(command_audio) >= int(0.22 * 16000 * 2):
+            if voiced_seconds(command_audio) >= 0.25:
                 emit("transcribing", "TRANSCRIBING YOUR REQUEST…")
                 command = transcribe(command_audio)
                 if command:
