@@ -1,4 +1,5 @@
 .venv/
+.models/
 __pycache__/
 *.py[cod]
 .env
@@ -9,3 +10,4 @@ Brain/DataBase/
 Brain/HistoryChat.txt
 Body/SpeechRecognition.txt
 sounds/
+
