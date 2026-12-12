@@ -1,22 +1,22 @@
 # K.I.R.A. — A local-first Python voice assistant
 
-<p align="center"><b>Knowledge Interface & Responsive Assistant</b><br>A Windows desktop assistant with local conversation, offline speech input and output, web search, and private persistent memory.</p>
+<p align="center"><b>Knowledge Interface & Responsive Assistant</b><br>A private Windows desktop assistant with local AI, high quality offline speech, web search, and persistent conversation memory.</p>
 
 <p align="center"><img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white"> <img alt="Local first" src="https://img.shields.io/badge/AI-local--first-00a6a6"> <img alt="License" src="https://img.shields.io/badge/License-MIT-8b5cf6"></p>
 
 ## Highlights
 
 - **Desktop dashboard:** dark, responsive Tkinter interface with chat, microphone controls, status, and memory access.
-- **Offline speech recognition:** Vosk with a local English model; no speech API account required.
-- **Natural offline speech:** Piper neural voice runs locally. A Windows SAPI fallback is available.
-- **Local conversational AI:** Qwen 3 4B through Ollama answers open-ended questions locally. No cloud API key is needed.
+- **Offline speech recognition:** Faster Whisper small English transcribes push-to-talk audio on your computer.
+- **Natural offline voice:** Kokoro neural TTS provides multiple realistic voices locally; Piper and Windows speech remain fallbacks.
+- **Local conversational AI:** Qwen3.5 9B at Q4_K_M (4-bit quantized) runs through the bundled llama.cpp Vulkan server. No cloud account or Ollama install is needed.
 - **Web search:** launches DuckDuckGo in your browser; searches require an internet connection.
 - **Persistent memory:** appends conversations to `data/history.md` and supplies recent history as context. This is retrieval/context, not model training. Clear it in the app or delete the file.
 - **Simple offline commands:** time, help, open common sites, and search the web.
 
 ## Quick start (Windows)
 
-1. Install Python 3.10 or newer and [Ollama for Windows](https://ollama.com/download/windows).
+1. Install Python 3.10 or newer.
 2. Open PowerShell in this folder and run:
 
    ```powershell
@@ -27,42 +27,31 @@
    python main.py
    ```
 
-The setup script installs the speech packages, downloads the small Vosk speech model and Piper voice, starts Ollama, downloads the Qwen 3 4B chat model, and fills in local `.env` settings. These model downloads happen once; voice recognition, speech, and chat then run locally. The Qwen model download is about 2.5 GB.
+The setup script installs local speech packages and downloads the llama.cpp runtime, Qwen3.5 9B Q4_K_M model, Faster Whisper small English model, and Kokoro voice. It writes local paths to `.env`. Downloads happen once; chat, voice recognition, and speech then run offline. The Qwen model is about 5.7 GB; keep at least 8 GB available for downloads and runtime files.
 
 ## Voice setup details
 
-The setup script above handles Vosk and Piper automatically. To install them manually:
+The setup script above installs and downloads the local voice engines. To install the Python packages manually:
 
 ```powershell
 python -m pip install -r requirements-voice.txt
 ```
 
-Download the Vosk model from [Vosk Models](https://alphacephei.com/vosk/models), extract it, and set its path in `.env`. Piper voices can be downloaded from the [official Piper guide](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/CLI.md).
+Press **LISTEN**, speak, and press **STOP LISTENING** to transcribe and submit. Whisper uses English speech recognition; audio is recorded locally and never uploaded.
 
-```dotenv
-KIRA_VOSK_MODEL=C:/models/vosk-model-small-en-us-0.15
-```
+## Local language model and GPU memory
 
-Restart KIRA and select **LISTEN**. Speak, then select **STOP LISTENING** to submit the transcription. Microphone audio stays on your computer.
+KIRA uses Qwen3.5 9B Q4_K_M from the [Unsloth GGUF release](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) with the official [llama.cpp runtime](https://github.com/ggml-org/llama.cpp). The quantized weights are approximately 5.7 GB. On a PC with 8 GB VRAM, KIRA uses the Vulkan GPU backend and a 4,096-token context to leave room for runtime memory. If full GPU offload does not fit, KIRA retries with fewer GPU layers and then CPU-only inference. CPU fallback works, but is slower.
 
-## Local conversational AI
-
-Install [Ollama](https://ollama.com), download `qwen3:4b-instruct`, then add this to `.env`:
-
-```dotenv
-KIRA_OLLAMA_MODEL=qwen3:4b-instruct
-OLLAMA_HOST=http://127.0.0.1:11434
-```
-
-The model needs about 2.5 GB on disk. Response speed depends on your hardware.
+The GGUF model, runtime, Whisper model, and Kokoro voice are stored under `.models/`. They are ignored by Git because the model weights are several gigabytes. Do not commit or upload `.models/`.
 
 ## API keys
 
-**None are required.** Ollama, Piper, and Vosk run locally. DuckDuckGo search opens in a browser. No secret key is included or needed.
+**None are required.** Chat, speech recognition, and speech output run locally. DuckDuckGo search opens in a browser and needs internet access.
 
 ## Privacy and memory
 
-All conversation history is stored in the ignored local file `data/history.md`. KIRA reads a bounded recent portion as context for Ollama, so it can refer to details in recent conversations. It does not train or fine-tune itself. Use **CLEAR MEMORY** to delete the log. Do not share this file when publishing the project.
+All conversation history is stored in the ignored local file `data/history.md`. KIRA supplies a bounded recent portion to its local Qwen model as context, so it can refer to facts from prior messages. It does not train or fine-tune itself. Use **CLEAR MEMORY** to delete the log. Do not share this file when publishing the project.
 
 ## Run the scenario checks
 
@@ -70,7 +59,7 @@ All conversation history is stored in the ignored local file `data/history.md`. 
 python -m unittest discover -s tests -v
 ```
 
-The suite exercises commands, memory persistence and clearing, Ollama success/failure paths, search/open behavior, and simulated speech input/output. On Windows, real microphone input additionally needs microphone permission, an audio device, and the downloaded Vosk model. Press **LISTEN**, speak, then press **STOP LISTENING**; KIRA transcribes and submits the recognized text. Replies are spoken using the Piper voice.
+The suite exercises commands, memory persistence and clearing, local model success/failure paths, search/open behavior, and simulated speech input/output. Real microphone use needs Windows microphone permission, an audio device, and the downloaded Whisper model.
 
 ## Project structure
 
@@ -85,5 +74,5 @@ data/history.md       Local-only conversation memory (created on first run)
 
 ## Credits
 
-Built with Python, Tkinter, Vosk, Piper, sounddevice, and Ollama. This modernization replaces the 2023 prototype's brittle absolute paths, browser scraping, expired model calls, and hard-coded credentials.
+Built with Python, Tkinter, llama.cpp, Qwen, Faster Whisper, Kokoro, and sounddevice. This modernization replaces the 2023 prototype's brittle absolute paths, browser scraping, expired model calls, and hard-coded credentials.
 
