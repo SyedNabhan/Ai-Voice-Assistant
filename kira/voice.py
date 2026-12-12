@@ -49,7 +49,7 @@ class WakeWordListener:
 
     def __init__(self, model_path: Path):
         self.model_path = model_path
-        self.threshold = float(os.getenv("KIRA_VAD_THRESHOLD", "280"))
+        self.threshold = float(os.getenv("KIRA_VAD_THRESHOLD", "120"))
         self.silence_seconds = max(0.3, int(os.getenv("KIRA_SILENCE_MS", "650")) / 1000)
         self.max_utterance_seconds = max(5, int(os.getenv("KIRA_MAX_UTTERANCE_SECONDS", "18")))
         self.wake_arm_seconds = max(3, int(os.getenv("KIRA_WAKE_ARM_SECONDS", "8")))
@@ -87,6 +87,7 @@ class WakeWordListener:
         armed_until = 0.0
         utterance: list[bytes] = []
         speech_started = False
+        noise_floor = 40.0
         silence = 0.0
         duration = 0.0
         block_seconds = 0.2
@@ -99,6 +100,8 @@ class WakeWordListener:
             result = json.loads(recognizer.FinalResult())
             recognized = result.get("text", "").strip()
             now = time.monotonic()
+            if recognized:
+                emit("voice_heard", recognized)
 
             if armed_until and now <= armed_until:
                 armed_until = 0.0
@@ -146,7 +149,9 @@ class WakeWordListener:
                     level = rms_level(chunk)
                     chunk_seconds = len(chunk) / 32000.0
                     if not speech_started:
-                        if level < self.threshold:
+                        threshold = max(self.threshold, noise_floor * 2.5)
+                        if level < threshold:
+                            noise_floor = noise_floor * 0.98 + level * 0.02
                             continue
                         speech_started = True
                         utterance = [chunk]
