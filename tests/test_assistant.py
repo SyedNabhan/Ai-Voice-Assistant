@@ -194,7 +194,7 @@ class AssistantCommandTests(unittest.TestCase):
         engine.getProperty.return_value = [types.SimpleNamespace(id="voice-id", name="Friendly Voice")]
         fake = types.ModuleType("pyttsx3")
         fake.init = Mock(return_value=engine)
-        with patch.dict(sys.modules, {"pyttsx3": fake}), patch.dict(os.environ, {"KIRA_VOICE": "Friendly"}):
+        with patch.dict(sys.modules, {"pyttsx3": fake}), patch.dict(os.environ, {"KIRA_VOICE": "Friendly", "KIRA_PIPER_MODEL": ""}):
             self.ai.voice = "Friendly"
             self.ai.speak("Hello there")
         engine.setProperty.assert_called_once_with("voice", "voice-id")
@@ -204,9 +204,30 @@ class AssistantCommandTests(unittest.TestCase):
     def test_speech_engine_failure_is_visible_to_caller(self):
         fake = types.ModuleType("pyttsx3")
         fake.init = Mock(side_effect=RuntimeError("audio device unavailable"))
-        with patch.dict(sys.modules, {"pyttsx3": fake}):
+        with patch.dict(sys.modules, {"pyttsx3": fake}), patch.dict(os.environ, {"KIRA_PIPER_MODEL": ""}):
             with self.assertRaisesRegex(RuntimeError, "Speech output failed"):
                 self.ai.speak("Hello")
+
+    def test_piper_voice_is_loaded_and_played_from_temporary_wav(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model_path = Path(directory) / "voice.onnx"
+            model_path.write_bytes(b"test")
+            voice = Mock()
+            def write_wav(text, target):
+                target.setnchannels(1)
+                target.setframerate(22050)
+                target.setsampwidth(2)
+                target.writeframes(b"\x00\x00" * 16)
+            voice.synthesize_wav.side_effect = write_wav
+            fake_piper = types.ModuleType("piper_tts")
+            fake_piper.PiperVoice = types.SimpleNamespace(load=Mock(return_value=voice))
+            fake_sound = types.ModuleType("winsound")
+            fake_sound.SND_FILENAME = 0
+            fake_sound.PlaySound = Mock()
+            with patch.dict(sys.modules, {"piper_tts": fake_piper, "winsound": fake_sound}), patch.dict(os.environ, {"KIRA_PIPER_MODEL": str(model_path)}):
+                self.ai.speak("Speak this response")
+            voice.synthesize_wav.assert_called_once()
+            fake_sound.PlaySound.assert_called_once()
 
     @patch("kira.assistant.subprocess.run")
     def test_windows_builtin_speech_fallback(self, run):
@@ -219,3 +240,4 @@ class AssistantCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
