@@ -103,9 +103,10 @@ foreach ($Key in $Settings.Keys) {
 }
 $CloudSettings = [ordered]@{
     KIRA_LLM_PROVIDER = 'local'
-    KIRA_OPENAI_API_KEY = ''
-    KIRA_OPENAI_MODEL = 'gpt-6.2-sol'
-    KIRA_OPENAI_BASE_URL = 'https://api.openai.com/v1'
+    KIRA_GROQ_API_KEY = ''
+    KIRA_GROQ_MODEL = 'openai/gpt-oss-120b'
+    KIRA_GROQ_BASE_URL = 'https://api.groq.com/openai/v1'
+    KIRA_GROQ_MAX_COMPLETION_TOKENS = '1024'
 }
 foreach ($Key in $CloudSettings.Keys) {
     if (-not ($Lines | Where-Object { $_ -match "^\s*$([regex]::Escape($Key))=" })) {
