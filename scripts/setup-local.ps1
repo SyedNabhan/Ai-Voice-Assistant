@@ -83,12 +83,12 @@ $Settings = [ordered]@{
     KIRA_PIPER_MODEL = '.models/piper/en_US-lessac-medium.onnx'
     KIRA_WAKE_WORD = '1'
     KIRA_WAKE_MODEL = '.models/vosk-model-small-en-us-0.15'
-    KIRA_VAD_THRESHOLD = '120'
-    KIRA_SILENCE_MS = '650'
+    KIRA_VAD_THRESHOLD = '280'
+    KIRA_SILENCE_MS = '750'
     KIRA_MAX_UTTERANCE_SECONDS = '18'
     KIRA_WAKE_ARM_SECONDS = '8'
     KIRA_WARM_MODELS = '1'
-    KIRA_MAX_RESPONSE_TOKENS = '128'
+    KIRA_MAX_RESPONSE_TOKENS = '384'
 }
 $EnvFile = Join-Path $ProjectRoot '.env'
 $Lines = @()
@@ -101,5 +101,16 @@ foreach ($Key in $Settings.Keys) {
     }
     if (-not $Found) { $Lines += "$Key=$Value" }
 }
+$CloudSettings = [ordered]@{
+    KIRA_LLM_PROVIDER = 'local'
+    KIRA_OPENAI_API_KEY = ''
+    KIRA_OPENAI_MODEL = 'gpt-6.2-sol'
+    KIRA_OPENAI_BASE_URL = 'https://api.openai.com/v1'
+}
+foreach ($Key in $CloudSettings.Keys) {
+    if (-not ($Lines | Where-Object { $_ -match "^\s*$([regex]::Escape($Key))=" })) {
+        $Lines += "$Key=$($CloudSettings[$Key])"
+    }
+}
 Set-Content -LiteralPath $EnvFile -Value $Lines -Encoding utf8
-Write-Host 'KIRA local AI, wake-word listening, speech recognition, and Kokoro voice are ready. No API keys or Ollama needed.'
+Write-Host 'KIRA local AI, wake-word listening, speech recognition, and Kokoro voice are ready. Online chat is optional; no API key or Ollama is needed for local mode.'
