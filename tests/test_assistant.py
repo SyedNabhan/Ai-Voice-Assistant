@@ -171,11 +171,11 @@ class AssistantCommandTests(unittest.TestCase):
         self.assertIn("configured answer model", messages[0]["content"])
 
     def test_cloud_provider_is_used_only_when_selected(self):
-        self.ai.llm_provider = "openai"
-        self.ai.cloud_llm.chat = Mock(return_value="A specific cloud answer.")
+        self.ai.llm_provider = "groq"
+        self.ai.groq_llm.chat = Mock(return_value="A specific Groq answer.")
         self.ai.llm.chat = Mock(side_effect=AssertionError("local model must not be called"))
-        self.assertEqual(self.ai.respond("Explain photosynthesis"), "A specific cloud answer.")
-        self.ai.cloud_llm.chat.assert_called_once()
+        self.assertEqual(self.ai.respond("Explain photosynthesis"), "A specific Groq answer.")
+        self.ai.groq_llm.chat.assert_called_once()
         self.ai.llm.chat.assert_not_called()
 
     def test_model_identity_question_uses_runtime_configuration(self):
