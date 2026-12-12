@@ -1,16 +1,36 @@
 from __future__ import annotations
 
 import os
+import re
+import json
+import subprocess
 import threading
 import webbrowser
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
-
-from dotenv import load_dotenv
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
+
+def load_local_env(path: Path) -> None:
+    """Read simple KEY=VALUE settings without requiring python-dotenv."""
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key:
+            os.environ.setdefault(key, value)
+
+load_local_env(ROOT / ".env")
 
 class Memory:
     """Append-only Markdown conversation log, with bounded context retrieval."""
@@ -38,8 +58,8 @@ class Memory:
             self.path.write_text("# KIRA Conversation Memory\n\n", encoding="utf-8")
 
 class Assistant:
-    def __init__(self):
-        self.memory = Memory(ROOT / "data" / "history.md")
+    def __init__(self, memory_path: Path | None = None):
+        self.memory = Memory(memory_path or ROOT / "data" / "history.md")
         self.stop_event = threading.Event()
         self.voice = os.getenv("KIRA_VOICE", "")
 
@@ -48,14 +68,24 @@ class Assistant:
         if not query:
             return "I didn't catch that. Please try again."
         lowered = query.casefold()
-        if lowered in {"help", "what can you do", "what can you do?"}:
-            return "I can tell the time, search the web, open websites, remember this conversation locally, and chat with an optional local Ollama model."
-        if "time" in lowered and any(w in lowered for w in ("what", "current", "tell", "time")):
+        normalized = re.sub(r"[^a-z0-9\s]", "", lowered).strip()
+        if normalized in {"clear memory", "forget conversation", "forget everything"}:
+            self.memory.clear()
+            return "Local conversation memory cleared."
+        if normalized in {"help", "what can you do"}:
+            answer = "I can tell the time, search the web, open websites, remember this conversation locally, and chat with an optional local Ollama model."
+        elif normalized in {"time", "what time is it", "whats the time", "what is the time", "tell me the time", "current time"}:
             answer = "The time is " + datetime.now().astimezone().strftime("%I:%M %p")
-        elif lowered.startswith(("search ", "search for ", "look up ", "google ")):
-            term = query.split(" ", 1)[-1].strip()
-            webbrowser.open("https://duckduckgo.com/?q=" + quote_plus(term))
-            answer = f"I opened a web search for {term}."
+        elif (search_match := re.match(r"^(?:search(?:\s+for)?|look\s+up|google)(?:\s+(.*))?$", query, re.IGNORECASE)):
+            term = (search_match.group(1) or "").strip()
+            if not term:
+                answer = "What would you like me to search for?"
+            else:
+                try:
+                    webbrowser.open("https://duckduckgo.com/?q=" + quote_plus(term))
+                    answer = f"I opened a web search for {term}."
+                except Exception as exc:
+                    answer = f"I couldn't open the web browser ({exc})."
         elif lowered.startswith("open "):
             site = query[5:].strip().lower()
             known = {"youtube": "https://youtube.com", "google": "https://google.com", "github": "https://github.com", "wikipedia": "https://wikipedia.org"}
@@ -65,9 +95,6 @@ class Assistant:
                 answer = f"Opening {site} now."
             else:
                 answer = "I can open YouTube, Google, GitHub, or Wikipedia by name."
-        elif lowered in {"clear memory", "forget conversation", "forget everything"}:
-            self.memory.clear()
-            return "Local conversation memory cleared."
         else:
             answer = self._ollama(query)
         self.memory.add("You", query)
@@ -79,14 +106,19 @@ class Assistant:
         if not model:
             return "I can handle basic commands offline. For open-ended local AI chat, install Ollama, download a model, and set KIRA_OLLAMA_MODEL in .env."
         try:
-            import requests
-            resp = requests.post(os.getenv("OLLAMA_HOST", "http://localhost:11434") + "/api/chat", json={
+            payload = {
                 "model": model, "stream": False,
                 "messages": [{"role":"system", "content":"You are KIRA, a helpful concise desktop voice assistant. Use the conversation memory only as context; never claim it trained you."},
                              {"role":"user", "content":"Relevant local history:\n" + self.memory.context() + "\n\nCurrent message: " + query}]
-            }, timeout=120)
-            resp.raise_for_status()
-            return resp.json()["message"]["content"].strip()
+            }
+            request = Request(
+                os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/") + "/api/chat",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request, timeout=120) as response:
+                return json.loads(response.read().decode("utf-8"))["message"]["content"].strip()
         except Exception as exc:
             return f"I couldn't reach the local Ollama model ({exc}). Check that Ollama is running and your model name is correct."
 
@@ -101,24 +133,36 @@ class Assistant:
             from vosk import KaldiRecognizer, Model
         except ImportError as exc:
             raise RuntimeError("Voice input requires the optional voice dependencies. Install requirements-voice.txt.") from exc
-        rec = KaldiRecognizer(Model(model_dir), 16000)
+        try:
+            model = Model(model_dir)
+        except Exception as exc:
+            raise RuntimeError(f"Couldn't load the Vosk model at '{model_dir}': {exc}") from exc
+        rec = KaldiRecognizer(model, 16000)
         pieces = []
         def callback(indata, frames, timing, status):
             if self.stop_event.is_set(): raise sd.CallbackStop
             if rec.AcceptWaveform(bytes(indata)):
                 result = json.loads(rec.Result()).get("text", "")
                 if result: pieces.append(result)
-        with sd.RawInputStream(samplerate=16000, blocksize=8000, dtype="int16", channels=1, callback=callback):
-            self.stop_event.wait()
-        final = json.loads(rec.FinalResult()).get("text", "")
-        if final: pieces.append(final)
-        self.stop_event.clear()
-        return " ".join(pieces).strip()
+        try:
+            with sd.RawInputStream(samplerate=16000, blocksize=8000, dtype="int16", channels=1, callback=callback):
+                self.stop_event.wait()
+            final = json.loads(rec.FinalResult()).get("text", "")
+            if final: pieces.append(final)
+            return " ".join(pieces).strip()
+        except Exception as exc:
+            raise RuntimeError(f"Microphone listening failed. Check microphone access and device settings: {exc}") from exc
+        finally:
+            self.stop_event.clear()
 
     def speak(self, text: str) -> None:
-        """Use free Windows system speech (SAPI) when pyttsx3 is installed."""
+        """Use pyttsx3 when installed, otherwise Windows' built-in SAPI voice."""
         try:
             import pyttsx3
+        except ImportError:
+            self._speak_with_windows_sapi(text)
+            return
+        try:
             engine = pyttsx3.init()
             if self.voice:
                 for voice in engine.getProperty("voices"):
@@ -126,6 +170,25 @@ class Assistant:
                         engine.setProperty("voice", voice.id); break
             engine.say(text)
             engine.runAndWait()
-        except Exception:
-            return
+        except Exception as exc:
+            raise RuntimeError(f"Speech output failed: {exc}") from exc
+
+    @staticmethod
+    def _speak_with_windows_sapi(text: str) -> None:
+        if os.name != "nt":
+            raise RuntimeError("Install pyttsx3 to enable speech output on this system.")
+        env = os.environ.copy()
+        env["KIRA_TTS_TEXT"] = text
+        script = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+            "$voice.Speak($env:KIRA_TTS_TEXT); $voice.Dispose()"
+        )
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=120, env=env, check=False,
+        )
+        if result.returncode:
+            detail = result.stderr.strip() or "Windows speech synthesis returned an error."
+            raise RuntimeError(detail)
 
