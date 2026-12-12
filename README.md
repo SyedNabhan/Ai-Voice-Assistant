@@ -16,18 +16,17 @@
 
 ## Quick start (Windows)
 
-1. Install Python 3.10 or newer.
+1. Install Python 3.10 or newer (the KIRA core uses the Python standard library).
 2. Open PowerShell in this folder and run:
 
    ```powershell
    py -m venv .venv
    .\.venv\Scripts\Activate.ps1
-   python -m pip install -r requirements.txt
    Copy-Item .env.example .env
    python main.py
    ```
 
-The GUI and typed commands work without extra configuration.
+The GUI and typed commands work without installing packages. Windows speech output uses the built-in System.Speech voice; if it is unavailable, KIRA shows the answer as text and reports the speech error. You can optionally install `pyttsx3` for voice selection.
 
 ## Enable offline voice input
 
@@ -58,11 +57,19 @@ Model memory and speed depend on your hardware. Without a configured model, KIRA
 
 ## API keys
 
-**None are required by the default project.** Ollama runs locally. Vosk and Windows SAPI run locally. DuckDuckGo search opens in a browser. No secret key is included or needed. If you later add a cloud model or hosted speech service, create your own provider key and store it only in your ignored `.env`; never commit it.
+**None are required by the default project.** Ollama runs locally. Vosk and Windows SAPI run locally. DuckDuckGo search opens in a browser. The core has no third-party Python package requirement and no secret key is included or needed. If you later add a cloud model or hosted speech service, create your own provider key and store it only in your ignored `.env`; never commit it.
 
 ## Privacy and memory
 
 All conversation history is stored in the ignored local file `data/history.md`. KIRA reads a bounded recent portion for optional Ollama context. It does not train or fine-tune itself. Use **CLEAR MEMORY** to delete the log. Do not share this file when publishing the project.
+
+## Run the scenario checks
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
+The suite exercises commands, memory persistence and clearing, Ollama success/failure paths, search/open behavior, and simulated speech input/output. Real microphone recognition also needs an audio device and the downloaded Vosk model.
 
 ## Project structure
 
