@@ -10,7 +10,7 @@
 - **Offline speech recognition:** local Vosk wake-word detection listens for “Kira”, “Hey Kira”, or “Hello Kira”; Faster Whisper small English transcribes each utterance after 650 ms of silence.
 - **Natural offline voice:** Kokoro neural TTS provides multiple realistic voices locally; Piper and Windows speech remain fallbacks.
 - **Local conversational AI:** Qwen3.5 4B at Q4_K_M (4-bit quantized) runs through the bundled llama.cpp Vulkan server. Its smaller footprint improves response speed on 8 GB graphics cards. No cloud account or Ollama install is needed.
-- **Optional stronger cloud chat:** switch `KIRA_LLM_PROVIDER=openai` and add your own API key to `.env`. KIRA uses the OpenAI Responses API, streams answers, and requests `store=false`. Cloud requests send conversation text to the provider and may incur usage charges. Local mode remains the default.
+- **Optional stronger cloud chat:** switch `KIRA_LLM_PROVIDER=groq` and add a Groq API key to `.env`. KIRA defaults to OpenAI GPT-OSS 120B hosted by Groq, using its OpenAI-compatible Chat Completions API. Groq offers free, rate-limited usage; stay on its Free plan to avoid paid usage. Cloud requests send conversation text to Groq. Local mode remains the default.
 - **Web search:** launches DuckDuckGo in your browser; searches require an internet connection.
 - **Persistent memory:** appends conversations to `data/history.md` and supplies recent history as context. This is retrieval/context, not model training. Clear it in the app or delete the file.
 - **Simple offline commands:** time, help, open common sites, and search the web.
@@ -48,17 +48,17 @@ KIRA uses Qwen3.5 4B Q4_K_M from the [ggml-org GGUF release](https://huggingface
 
 The GGUF model, runtime, Whisper model, and Kokoro voice are stored under `.models/`. They are ignored by Git because the model weights are several gigabytes. Do not commit or upload `.models/`.
 
-## Optional online model
+## Optional Groq online model
 
-Local mode needs no API key and keeps chat, speech recognition, and speech output on the computer. To use the online model, open `.env` and set:
+Local mode needs no API key and keeps chat, speech recognition, and speech output on the computer. To use the Groq-hosted GPT-OSS 120B online model, create a Groq API key and set these values in `.env`:
 
 ```dotenv
-KIRA_LLM_PROVIDER=openai
-KIRA_OPENAI_API_KEY=your_api_key_here
-KIRA_OPENAI_MODEL=gpt-6.2-sol
+KIRA_LLM_PROVIDER=groq
+KIRA_GROQ_API_KEY=your_groq_api_key_here
+KIRA_GROQ_MODEL=openai/gpt-oss-120b
 ```
 
-Restart KIRA after changing `.env`. The model name can be changed to any model enabled for your API account. API usage may be billed by the provider. Never share or commit `.env`; it is ignored by Git. Set `KIRA_LLM_PROVIDER=local` to return to offline chat.
+Create the key in the [Groq Console](https://console.groq.com/keys). The default model is included in Groq's [supported models](https://console.groq.com/docs/models); free-tier [rate limits](https://console.groq.com/docs/rate-limits) apply and vary by account. Keep the account on the Free plan—upgrading to its Developer plan changes usage to paid billing. Restart KIRA after changing `.env`. Never share or commit `.env`; it is ignored by Git. Set `KIRA_LLM_PROVIDER=local` to return to offline chat.
 
 ## Privacy and memory
 
