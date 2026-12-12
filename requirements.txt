@@ -1,3 +1,2 @@
-python-dotenv>=1.0,<2.0
-requests>=2.32,<3.0
-pyttsx3>=2.90
+# KIRA's core uses the Python standard library only.
+# Install optional microphone/TTS packages with: pip install -r requirements-voice.txt
