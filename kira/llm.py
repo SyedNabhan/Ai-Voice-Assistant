@@ -24,7 +24,7 @@ class LocalLLM:
 
     def __init__(self):
         self.model_path = _project_path(
-            "KIRA_LLM_MODEL_PATH", ".models/llm/Qwen3.5-9B-Q4_K_M.gguf"
+            "KIRA_LLM_MODEL_PATH", ".models/llm/Qwen3.5-4B-Q4_K_M.gguf"
         )
         self.server_path = _project_path(
             "KIRA_LLAMA_SERVER", ".models/llama.cpp/llama-server.exe"
@@ -37,8 +37,8 @@ class LocalLLM:
     @property
     def model_label(self) -> str:
         name = self.model_path.stem
-        if name.casefold() == "qwen3.5-9b-q4_k_m":
-            return "Qwen3.5 9B Q4_K_M (4-bit)"
+        if name.casefold() == "qwen3.5-4b-q4_k_m":
+            return "Qwen3.5 4B Q4_K_M (4-bit)"
         return name.replace("-", " ")
 
     def identity(self) -> str:
@@ -47,12 +47,12 @@ class LocalLLM:
             "KIRA does not use Ollama or a cloud API."
         )
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
+    def chat(self, messages: list[dict[str, str]], on_token=None) -> str:
         self._ensure_server()
         payload = {
             "model": "kira-local",
             "messages": messages,
-            "stream": False,
+            "stream": on_token is not None,
             "temperature": 0.7,
             "top_p": 0.8,
             "top_k": 20,
@@ -69,9 +69,27 @@ class LocalLLM:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=180) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            answer = data["choices"][0]["message"]["content"].strip()
+            if on_token is not None:
+                pieces: list[str] = []
+                with urlopen(request, timeout=180) as response:
+                    for raw_line in response:
+                        line = raw_line.decode("utf-8", errors="replace").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        payload_line = line[5:].strip()
+                        if payload_line == "[DONE]":
+                            break
+                        event = json.loads(payload_line)
+                        choice = (event.get("choices") or [{}])[0]
+                        piece = (choice.get("delta") or {}).get("content", "")
+                        if piece:
+                            pieces.append(piece)
+                            on_token(piece)
+                answer = "".join(pieces).strip()
+            else:
+                with urlopen(request, timeout=180) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+                answer = data["choices"][0]["message"]["content"].strip()
             if not answer:
                 raise RuntimeError("The local model returned an empty answer.")
             # The Tk chat view is plain text, so remove common Markdown wrappers.
@@ -97,7 +115,7 @@ class LocalLLM:
                 return
             if not self.model_path.is_file():
                 raise RuntimeError(
-                    f"Qwen model not found at {self.model_path}. Run scripts/setup-local.ps1 first."
+                    f"Qwen3.5 4B model not found at {self.model_path}. Run scripts/setup-local.ps1 first."
                 )
             if not self.server_path.is_file():
                 raise RuntimeError(
