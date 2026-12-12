@@ -6,8 +6,8 @@
 
 ## Highlights
 
-- **Desktop dashboard:** dark, responsive Tkinter interface with chat, microphone controls, status, and memory access.
-- **Offline speech recognition:** Faster Whisper small English transcribes push-to-talk audio on your computer.
+- **Desktop dashboard:** dark, responsive Tkinter interface with chat, hands-free voice controls, status, and memory access.
+- **Offline speech recognition:** local Vosk wake-word detection listens for “Kira”, “Hey Kira”, or “Hello Kira”; Faster Whisper small English transcribes each utterance after 650 ms of silence.
 - **Natural offline voice:** Kokoro neural TTS provides multiple realistic voices locally; Piper and Windows speech remain fallbacks.
 - **Local conversational AI:** Qwen3.5 9B at Q4_K_M (4-bit quantized) runs through the bundled llama.cpp Vulkan server. No cloud account or Ollama install is needed.
 - **Web search:** launches DuckDuckGo in your browser; searches require an internet connection.
@@ -37,7 +37,9 @@ The setup script above installs and downloads the local voice engines. To instal
 python -m pip install -r requirements-voice.txt
 ```
 
-Press **LISTEN**, speak, and press **STOP LISTENING** to transcribe and submit. Whisper uses English speech recognition; audio is recorded locally and never uploaded.
+Wake-word listening starts automatically. Say “Kira”, “Hey Kira”, or “Hello Kira”, then give a request. You can pause briefly after the wake word or say the whole request in one go. KIRA ends capture after about 650 ms of silence, transcribes locally, answers, and speaks the reply. Use **DISABLE WAKE WORD** whenever you want the microphone off. Audio is processed on your computer and never uploaded. The first launch warms the models; later requests are quicker while the app stays open.
+
+If background noise keeps triggering capture, raise `KIRA_VAD_THRESHOLD` in `.env`; if quiet speech is missed, lower it. Adjust `KIRA_SILENCE_MS` to change how long KIRA waits before transcribing.
 
 ## Local language model and GPU memory
 
@@ -59,7 +61,7 @@ All conversation history is stored in the ignored local file `data/history.md`. 
 python -m unittest discover -s tests -v
 ```
 
-The suite exercises commands, memory persistence and clearing, local model success/failure paths, search/open behavior, and simulated speech input/output. Real microphone use needs Windows microphone permission, an audio device, and the downloaded Whisper model.
+The suite exercises commands, memory persistence and clearing, wake phrase handling, local model success/failure paths, search/open behavior, and simulated speech input/output. Real microphone use needs Windows microphone permission, an audio device, Vosk, and the downloaded Whisper model.
 
 ## Project structure
 
@@ -75,4 +77,3 @@ data/history.md       Local-only conversation memory (created on first run)
 ## Credits
 
 Built with Python, Tkinter, llama.cpp, Qwen, Faster Whisper, Kokoro, and sounddevice. This modernization replaces the 2023 prototype's brittle absolute paths, browser scraping, expired model calls, and hard-coded credentials.
-
